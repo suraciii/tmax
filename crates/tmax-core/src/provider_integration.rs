@@ -1258,9 +1258,11 @@ fn normalize_stepfun_usage(body: &Value) -> Result<Value> {
         .ok_or_else(invalid)?;
     let reason = match quota.get("reason") {
         None | Some(Value::Null) => None,
-        // An empty denial reason carries no words; it normalizes to absence
-        // instead of discarding the whole denial.
-        Some(Value::String(text)) if text.is_empty() => None,
+        // Only a denial may carry an empty reason: it has no words and
+        // normalizes to absence instead of discarding the whole denial. An
+        // allowed read naming any reason — even an empty one — contradicts
+        // itself and fails closed in the fallthrough arm below.
+        Some(Value::String(text)) if !allowed && text.is_empty() => None,
         Some(value) => Some(plain_str(value, 64).ok_or_else(invalid)?),
     };
     if allowed && reason.is_some() {
@@ -2729,10 +2731,14 @@ mod tests {
         let mut exponent = stepfun_usage_body();
         exponent["quota"]["credit_buckets"][0]["total"] = json!("8e9");
         format_errors.push(exponent);
-        // An allowed read that also names a denial reason contradicts itself.
+        // An allowed read that also names a denial reason contradicts itself,
+        // even when the reason carries no words.
         let mut rejected_state = stepfun_usage_body();
         rejected_state["quota"]["reason"] = json!("paused");
         format_errors.push(rejected_state);
+        let mut rejected_empty = stepfun_usage_body();
+        rejected_empty["quota"]["reason"] = json!("");
+        format_errors.push(rejected_empty);
         let mut missing_allowed = stepfun_usage_body();
         missing_allowed["quota"]
             .as_object_mut()
