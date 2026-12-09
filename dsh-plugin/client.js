@@ -2502,7 +2502,9 @@ window.__ModuleLoader__.load({
       const access = provider?.billing?.access
       const denied = access !== null && typeof access === 'object' && access.state === 'denied'
         ? h('p', { className: 'tmx-note', key: 'quotaDenied' },
-          `${t('quotaDenied')}${typeof access.reason === 'string' && access.reason !== '' ? ` · ${boundedText(access.reason, 64)}` : ''}`)
+          // The reason is validated single-line text from the host; it is
+          // rendered word for word, not re-bounded into different whitespace.
+          `${t('quotaDenied')}${typeof access.reason === 'string' && access.reason !== '' ? ` · ${access.reason}` : ''}`)
         : null
       // A tag exists only for a state a person can act on or must know about.
       const tags = [

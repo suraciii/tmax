@@ -1258,6 +1258,9 @@ fn normalize_stepfun_usage(body: &Value) -> Result<Value> {
         .ok_or_else(invalid)?;
     let reason = match quota.get("reason") {
         None | Some(Value::Null) => None,
+        // An empty denial reason carries no words; it normalizes to absence
+        // instead of discarding the whole denial.
+        Some(Value::String(text)) if text.is_empty() => None,
         Some(value) => Some(plain_str(value, 64).ok_or_else(invalid)?),
     };
     if allowed && reason.is_some() {
@@ -2780,16 +2783,21 @@ mod tests {
             normalize_observation("stepfun_usage_api", &normalized).unwrap(),
             normalized
         );
-        // A denial without a named reason is still the provider's answer.
+        // A denial without a named reason is still the provider's answer, and
+        // an empty reason carries no words: both normalize to absence.
         let mut unnamed = denied.clone();
         unnamed["quota"]["reason"] = Value::Null;
-        let normalized = normalize_observation("stepfun_usage_api", &unnamed).unwrap();
-        assert_eq!(normalized["quota"]["allowed"], json!(false));
-        assert!(normalized["quota"].get("reason").is_none());
-        assert_eq!(
-            normalize_observation("stepfun_usage_api", &normalized).unwrap(),
-            normalized
-        );
+        let mut empty = denied.clone();
+        empty["quota"]["reason"] = json!("");
+        for body in [unnamed, empty] {
+            let normalized = normalize_observation("stepfun_usage_api", &body).unwrap();
+            assert_eq!(normalized["quota"]["allowed"], json!(false));
+            assert!(normalized["quota"].get("reason").is_none());
+            assert_eq!(
+                normalize_observation("stepfun_usage_api", &normalized).unwrap(),
+                normalized
+            );
+        }
     }
 
     fn minimax_remains_body() -> Value {

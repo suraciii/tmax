@@ -68,7 +68,7 @@ function mapRouteModel(model) {
   }
 }
 
-function mapBilling(data) {
+export function mapBilling(data) {
   const observations = object(data.observations)
   const billing = object(observations.billing)
   const display = object(billing.display)
@@ -92,8 +92,11 @@ function mapBilling(data) {
 function mapQuotaAccess(access) {
   const source = object(access)
   const state = text(source.state)
-  if (state === undefined) return null
-  return { state, reason: text(source.reason) }
+  if (state === null) return null
+  const mapped = { state }
+  const reason = text(source.reason)
+  if (reason !== null) mapped.reason = reason
+  return mapped
 }
 
 function mapSuspension(data) {
