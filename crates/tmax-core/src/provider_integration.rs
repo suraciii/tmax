@@ -557,7 +557,18 @@ pub(crate) fn quota_display(source: &str, data: &Value) -> Option<Value> {
         ),
         _ => return None,
     };
-    Some(json!({"plan": plan, "rows": rows, "notes": notes}))
+    let access = match source {
+        "stepfun_usage_api" => stepfun_display_access(data),
+        _ => Value::Null,
+    };
+    let mut display = serde_json::Map::new();
+    display.insert("plan".into(), plan);
+    display.insert("rows".into(), json!(rows));
+    display.insert("notes".into(), json!(notes));
+    if !access.is_null() {
+        display.insert("access".into(), access);
+    }
+    Some(Value::Object(display))
 }
 
 /// Surface-neutral display projection of one normalized official balance fact:
@@ -770,6 +781,20 @@ fn stepfun_display_plan(data: &Value) -> Value {
         out.insert("expires_at_ms".into(), expires.clone());
     }
     Value::Object(out)
+}
+/// The provider's own allowance answer, kept apart from the counters: a denied
+/// read still reports why access is refused, and that reason is an unqualified
+/// provider value, not a tmax interpretation.
+fn stepfun_display_access(data: &Value) -> Value {
+    if data["quota"]["allowed"].as_bool() == Some(false) {
+        let mut out = serde_json::Map::new();
+        out.insert("state".into(), json!("denied"));
+        if let Some(reason) = data["quota"]["reason"].as_str() {
+            out.insert("reason".into(), json!(reason));
+        }
+        return Value::Object(out);
+    }
+    json!({"state":"allowed"})
 }
 fn stepfun_display_rows(data: &Value) -> Vec<Value> {
     data["quota"]["credit_buckets"]
@@ -1217,16 +1242,26 @@ fn normalize_stepfun_usage(body: &Value) -> Result<Value> {
         .get("quota")
         .and_then(Value::as_object)
         .ok_or_else(invalid)?;
-    if quota.get("state").and_then(Value::as_str) != Some("known")
-        || quota.get("allowed").and_then(Value::as_bool) != Some(true)
-        || quota
-            .get("reason")
-            .is_some_and(|reason| reason != &Value::Null)
-    {
+    // A known denial is still a fact about the plan: the provider reported the
+    // exact counters and why it refuses access. Only an unknown quota state is
+    // an observation failure; a missing allowance bit or an allowed read that
+    // also names a denial reason is shape drift.
+    if quota.get("state").and_then(Value::as_str) != Some("known") {
         return Err(Error::new(
             "observation_failed",
             "Upstream quota state is not known",
         ));
+    }
+    let allowed = quota
+        .get("allowed")
+        .and_then(Value::as_bool)
+        .ok_or_else(invalid)?;
+    let reason = match quota.get("reason") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(plain_str(value, 64).ok_or_else(invalid)?),
+    };
+    if allowed && reason.is_some() {
+        return Err(invalid());
     }
     // Only the empty no-rolling-window condition is qualified; a populated
     // windows array has unqualified semantics and must not pass silently.
@@ -1276,10 +1311,18 @@ fn normalize_stepfun_usage(body: &Value) -> Result<Value> {
     if plan_out.is_empty() {
         return Err(invalid());
     }
+    let mut quota_out = serde_json::Map::new();
+    quota_out.insert("state".into(), json!("known"));
+    quota_out.insert("allowed".into(), json!(allowed));
+    if let Some(reason) = reason {
+        quota_out.insert("reason".into(), json!(reason));
+    }
+    quota_out.insert("credit_buckets".into(), json!(credit_buckets));
+    quota_out.insert("windows".into(), json!([]));
     Ok(
         json!({"schema_version":1,"scope":scope,"observed_at_ms":observed_at_ms,
         "plan":Value::Object(plan_out),
-        "quota":{"state":"known","allowed":true,"credit_buckets":credit_buckets,"windows":[]},
+        "quota":Value::Object(quota_out),
         "percent_basis":"counters_exact","identity_fields":"not_retained"}),
     )
 }
@@ -2360,6 +2403,32 @@ mod tests {
         assert_eq!(rows[0]["expiry"]["raw"], json!(1804143379000_u64));
         assert_eq!(display["plan"]["name"], "Token-Pro");
         assert_eq!(display["plan"]["expires_at_ms"], json!(1804143379000_u64));
+        assert_eq!(display["access"], json!({"state":"allowed"}));
+
+        let denied = normalize_observation(
+            "stepfun_usage_api",
+            &json!({"schema_version":1,"scope":"personal_account","observed_at_ms":1796801526352_u64,
+                "plan":{"state":"known","family":"token","name":"Token-Max",
+                    "subscription":{"expires_at_ms":1804045780000_u64}},
+                "quota":{"state":"known","allowed":false,"reason":"quota_exceeded","windows":[],
+                    "credit_buckets":[{"type":"subscription","total":"20000000000","remaining":"0",
+                        "resets_at_ms":1798861780000_u64,"expires_at_ms":1804045780000_u64}]}}),
+        )
+        .unwrap();
+        let display = quota_display("stepfun_usage_api", &denied).unwrap();
+        assert_eq!(
+            display["access"],
+            json!({"state":"denied","reason":"quota_exceeded"})
+        );
+        assert_eq!(
+            display["rows"][0]["counters"],
+            json!({"remaining":"0","total":"20000000000"})
+        );
+        // A denial the provider did not explain carries no invented reason.
+        let mut unnamed = denied.clone();
+        unnamed["quota"].as_object_mut().unwrap().remove("reason");
+        let display = quota_display("stepfun_usage_api", &unnamed).unwrap();
+        assert_eq!(display["access"], json!({"state":"denied"}));
 
         // Balance and discovery sources are not subscription quota reports.
         assert!(quota_display("official_balance_api", &json!({})).is_none());
@@ -2657,14 +2726,23 @@ mod tests {
         let mut exponent = stepfun_usage_body();
         exponent["quota"]["credit_buckets"][0]["total"] = json!("8e9");
         format_errors.push(exponent);
+        // An allowed read that also names a denial reason contradicts itself.
         let mut rejected_state = stepfun_usage_body();
         rejected_state["quota"]["reason"] = json!("paused");
-        assert_eq!(
-            normalize_observation("stepfun_usage_api", &rejected_state)
-                .unwrap_err()
-                .code,
-            "observation_failed"
-        );
+        format_errors.push(rejected_state);
+        let mut missing_allowed = stepfun_usage_body();
+        missing_allowed["quota"]
+            .as_object_mut()
+            .unwrap()
+            .remove("allowed");
+        format_errors.push(missing_allowed);
+        let mut non_boolean_allowed = stepfun_usage_body();
+        non_boolean_allowed["quota"]["allowed"] = json!("yes");
+        format_errors.push(non_boolean_allowed);
+        let mut non_string_reason = stepfun_usage_body();
+        non_string_reason["quota"]["allowed"] = json!(false);
+        non_string_reason["quota"]["reason"] = json!(429);
+        format_errors.push(non_string_reason);
         for body in format_errors {
             assert_eq!(
                 normalize_observation("stepfun_usage_api", &body)
@@ -2673,6 +2751,45 @@ mod tests {
                 "source_format_error"
             );
         }
+    }
+
+    #[test]
+    fn stepfun_known_denial_is_an_observation_with_its_raw_reason() {
+        let mut denied = stepfun_usage_body();
+        denied["quota"]["allowed"] = json!(false);
+        denied["quota"]["reason"] = json!("quota_exceeded");
+        denied["quota"]["credit_buckets"][0]["remaining"] = json!("0");
+        let normalized = normalize_observation("stepfun_usage_api", &denied).unwrap();
+        assert_eq!(normalized["quota"]["state"], json!("known"));
+        assert_eq!(normalized["quota"]["allowed"], json!(false));
+        assert_eq!(normalized["quota"]["reason"], json!("quota_exceeded"));
+        assert_eq!(
+            normalized["quota"]["credit_buckets"][0]["remaining"],
+            json!("0")
+        );
+        assert_eq!(
+            normalized["quota"]["credit_buckets"][0]["total"],
+            json!("8000000000")
+        );
+        assert!(
+            normalized["quota"]["credit_buckets"][0]
+                .get("used_percent")
+                .is_none()
+        );
+        assert_eq!(
+            normalize_observation("stepfun_usage_api", &normalized).unwrap(),
+            normalized
+        );
+        // A denial without a named reason is still the provider's answer.
+        let mut unnamed = denied.clone();
+        unnamed["quota"]["reason"] = Value::Null;
+        let normalized = normalize_observation("stepfun_usage_api", &unnamed).unwrap();
+        assert_eq!(normalized["quota"]["allowed"], json!(false));
+        assert!(normalized["quota"].get("reason").is_none());
+        assert_eq!(
+            normalize_observation("stepfun_usage_api", &normalized).unwrap(),
+            normalized
+        );
     }
 
     fn minimax_remains_body() -> Value {

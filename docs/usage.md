@@ -305,7 +305,11 @@ percents, and reset values with their unit or encoding left unqualified; they
 never create priority-rule inputs, and one successful HTTP read does not prove
 plan entitlement or account identity. Unknown quota stays unknown, a failed
 refresh retains the last dated fact instead of clearing it, and retrieval time
-is not a provider measurement time. Each integration keeps its own boundary in
+is not a provider measurement time. A provider-reported plan denial, such as
+`allowed=false` with `reason=quota_exceeded`, is still a successful observation:
+the card shows the provider's counters and raw reason and labels the denial,
+rather than reporting a failed refresh or inferring a reset. Each integration
+keeps its own boundary in
 its contract: [Kimi](../specs/integrations/kimi-coding-plan/spec.md#membership-quota-and-renewal),
 [GLM](../specs/integrations/glm-coding-plan/spec.md#allowance-and-monitor-evidence),
 [StepFun](../specs/integrations/stepfun-token-plan/spec.md#credit-and-quota-evidence),

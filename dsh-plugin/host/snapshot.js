@@ -80,7 +80,20 @@ function mapBilling(data) {
     observedAt: text(object(billing.observation).observed_at),
     notes: list(display.notes).filter(note => typeof note === 'string'),
     rows: list(display.rows).map(mapQuotaRow),
+    access: mapQuotaAccess(display.access),
   }
+}
+
+/**
+ * The provider's own allowance answer, carried beside the counters so a denied
+ * read never looks like a measured window. `state` is the only interpreted word;
+ * `reason` stays the provider's raw value.
+ */
+function mapQuotaAccess(access) {
+  const source = object(access)
+  const state = text(source.state)
+  if (state === undefined) return null
+  return { state, reason: text(source.reason) }
 }
 
 function mapSuspension(data) {
