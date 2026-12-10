@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use super::{
     exact::ExactInstant,
-    lineage::{binding, config_signature, key, project_view, provider_scope_binding_in_view},
+    lineage::{
+        binding, config_signature, key, project_view, provider_scope_binding_in_view, view_matches,
+    },
     model::{Binding, Runtime, View, revision},
     store::read_runtime,
     value::{availability_checked, same_models},
@@ -71,7 +73,7 @@ impl<'a> Snapshot<'a> {
                     runtime
                         .loaded
                         .as_ref()
-                        .filter(|view| config_signature(&view.config) == hash)
+                        .filter(|view| view_matches(&view.config, config))
                         .cloned()
                 } else {
                     let mut view = project_view(&runtime.saved, config);

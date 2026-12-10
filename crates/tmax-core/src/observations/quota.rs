@@ -441,7 +441,7 @@ pub fn quota_status(store: &Store, config: &Config, provider: &str, loaded: bool
         runtime
             .loaded
             .as_ref()
-            .filter(|v| signature(&v.config) == signature(config))
+            .filter(|v| inputs::view_matches(&v.config, config))
             .and_then(|v| inputs::provider_scope_binding_in_view(&runtime, v, provider))
     } else {
         inputs::provider_scope_binding(&runtime, config, provider)
@@ -478,7 +478,7 @@ pub fn quota_status(store: &Store, config: &Config, provider: &str, loaded: bool
 
 pub fn resume_quota(store: &Store, config: &Config, provider: &str) -> Result<Value> {
     let _configuration = store.lock("configuration")?;
-    if signature(&config::load(store)?.config) != signature(config) {
+    if !inputs::view_matches(&config::load(store)?.config, config) {
         return Err(Error::new(
             "observations_changed",
             "Saved provider authority changed before resume",
@@ -497,7 +497,7 @@ pub(crate) fn resume_quota_locked(store: &Store, config: &Config, provider: &str
         return Ok(json!({"state":"unsupported","resumed":false}));
     }
     let runtime = inputs::read_runtime(store)?;
-    if signature(&runtime.saved.config) != signature(config) {
+    if !inputs::view_matches(&runtime.saved.config, config) {
         inputs::reconcile(store, &runtime.saved.config, config, &[])?;
     }
     let _routing = store.lock("routing")?;
@@ -594,7 +594,7 @@ pub(crate) async fn automatic_quota_tick(store: &Store, config: &Config) -> Resu
             write_heads(store, &heads)?;
         }
     }
-    let expected = signature(config);
+    let expected = inputs::config_signature(config);
     for (provider, p) in &config.providers {
         if !p.enabled || provider_integration::integration_id(p)? != "opencode-go" {
             continue;
@@ -607,12 +607,12 @@ pub(crate) async fn automatic_quota_tick(store: &Store, config: &Config) -> Resu
             let _routing = store.lock("routing")?;
             let _observations = store.lock("observations")?;
             let runtime = inputs::read_runtime(store)?;
-            if signature(&config::load(store)?.config) != expected
-                || signature(&runtime.saved.config) != expected
+            if inputs::config_signature(&config::load(store)?.config) != expected
+                || inputs::config_signature(&runtime.saved.config) != expected
                 || runtime
                     .loaded
                     .as_ref()
-                    .is_none_or(|v| signature(&v.config) != expected)
+                    .is_none_or(|v| inputs::config_signature(&v.config) != expected)
             {
                 return Ok(());
             }

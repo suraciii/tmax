@@ -22,7 +22,9 @@ pub use snapshot::{provider_identity, snapshot};
 
 pub(crate) use exact::{Decimal, ExactInstant, instant, timestamp, within_horizon};
 pub(crate) use lifecycle::{authorization_changed_locked, reconcile};
-pub(crate) use lineage::{provider_scope_binding, provider_scope_binding_in_view};
+pub(crate) use lineage::{
+    config_signature, provider_scope_binding, provider_scope_binding_in_view, view_matches,
+};
 pub(crate) use model::Runtime;
 pub(crate) use snapshot::Snapshot;
 pub(crate) use store::{check_historical_field_uniqueness, read_runtime};

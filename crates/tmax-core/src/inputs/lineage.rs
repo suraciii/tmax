@@ -20,6 +20,12 @@ pub(super) fn token() -> String {
 pub(crate) fn config_signature(config: &Config) -> String {
     signature(&config.desired())
 }
+/// Whether a stored view describes `config`. A view always keeps the desired
+/// form, so a caller comparing it with a full configuration must compare the
+/// same thing: the derived gateway provider is not part of either identity.
+pub(crate) fn view_matches(view_config: &Config, config: &Config) -> bool {
+    config_signature(view_config) == config_signature(config)
+}
 pub(crate) fn signature<T: Serialize>(value: &T) -> String {
     format!(
         "{:x}",

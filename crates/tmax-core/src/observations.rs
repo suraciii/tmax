@@ -334,7 +334,7 @@ struct Capture {
 fn capture(store: &Store, config: &Config, provider: &str, scope: &str) -> Result<Capture> {
     let _configuration = store.lock("configuration")?;
     let saved = config::load(store)?;
-    if signature(&saved.config) != signature(config) {
+    if !inputs::view_matches(&saved.config, config) {
         return Err(Error::new(
             "observations_changed",
             "Saved provider authority changed before acquisition",
@@ -343,7 +343,7 @@ fn capture(store: &Store, config: &Config, provider: &str, scope: &str) -> Resul
     // Runtime mutations establish identity through the existing input owner, never
     // through an observation-specific identity registry or an inspection side effect.
     let runtime = inputs::read_runtime(store)?;
-    if signature(&runtime.saved.config) != signature(config) {
+    if !inputs::view_matches(&runtime.saved.config, config) {
         inputs::reconcile(store, &runtime.saved.config, config, &[])?;
     }
     let _routing = store.lock("routing")?;
@@ -517,10 +517,13 @@ fn commit(
         let _observations = store.lock("observations")?;
         let runtime = inputs::read_runtime(store)?;
         if let Some(expected) = &captured.automatic_config {
-            let loaded = runtime.loaded.as_ref().map(|view| signature(&view.config));
+            let loaded = runtime
+                .loaded
+                .as_ref()
+                .map(|view| inputs::config_signature(&view.config));
             if loaded.as_ref() != Some(expected)
-                || signature(&runtime.saved.config) != *expected
-                || signature(&config::load(store)?.config) != *expected
+                || inputs::config_signature(&runtime.saved.config) != *expected
+                || inputs::config_signature(&config::load(store)?.config) != *expected
             {
                 return Err(Error::new(
                     "observations_changed",
@@ -3011,6 +3014,83 @@ mod tests {
             quota_suspension_for_binding(&snapshot, &config, "go-a", &at, (&ids.0, &ids.1))
                 .unwrap();
         assert_eq!(evidence["reason_code"], "quota_state_unavailable");
+    }
+
+    /// The same Go fixture, plus the derived gateway provider a real
+    /// configuration always carries once the gateway is configured.
+    fn gateway_go_fixture() -> (tempfile::TempDir, Store, Config) {
+        let (dir, store, mut config) = go_fixture();
+        config.gateway = Some(config::Gateway {
+            listen: "127.0.0.1:17899".into(),
+            key_ref: "secret:fixture".into(),
+            autostart: true,
+        });
+        config::apply_gateway_provider(&mut config);
+        store
+            .write_raw("tmax.toml", toml::to_string(&config).unwrap().as_bytes())
+            .unwrap();
+        inputs::reconcile(&store, &Config::empty(), &config, &[]).unwrap();
+        (dir, store, config)
+    }
+
+    #[test]
+    fn the_loaded_quota_projection_matches_the_file_behind_the_derived_provider() {
+        let (_dir, store, config) = gateway_go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding_in_view(
+            &runtime,
+            runtime.loaded.as_ref().unwrap(),
+            "go-a",
+        )
+        .unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        record_quota_denial(
+            &store,
+            &config,
+            "go-a",
+            scope,
+            "0",
+            &provider_integration::QuotaDenial { window: None },
+        )
+        .unwrap();
+        assert_eq!(
+            quota_status(&store, &config, "go-a", false).unwrap()["state"],
+            "suspended"
+        );
+        // A view always stores the desired form; the loaded projection must
+        // agree with the file instead of reporting a binding mismatch.
+        assert_eq!(
+            quota_status(&store, &config, "go-a", true).unwrap()["state"],
+            "suspended"
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_checks_still_run_behind_the_derived_provider() {
+        let (_dir, store, config) = gateway_go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding_in_view(
+            &runtime,
+            runtime.loaded.as_ref().unwrap(),
+            "go-a",
+        )
+        .unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        record_quota_denial(
+            &store,
+            &config,
+            "go-a",
+            scope,
+            "0",
+            &provider_integration::QuotaDenial { window: None },
+        )
+        .unwrap();
+        automatic_quota_tick(&store, &config).await.unwrap();
+        let checked = quota_status(&store, &config, "go-a", false).unwrap();
+        assert!(checked["next_check_at"].is_string());
+        assert_eq!(checked["latest_check"]["outcome"], "failed");
     }
 
     #[tokio::test]
