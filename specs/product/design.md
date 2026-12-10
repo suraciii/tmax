@@ -373,6 +373,9 @@ handoff. Except through an explicit [protocol conversion](../protocol-conversion
 it must preserve native tool and stream structure rather than parse messages into
 a universal intermediate conversation representation. A declared conversion
 implements one finite pair contract; it is not a general normalization layer.
+A declared conversion may return an encoded, destination-scoped reasoning replay
+token in a client-protocol field. The client carries it for that destination;
+tmax stores no reasoning cache and synthesizes no readable reasoning content.
 
 Transport support is explicit. HTTP streaming is not proof of WebSocket support.
 An agent that requires an unimplemented transport must be configured to a

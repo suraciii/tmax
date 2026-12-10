@@ -276,7 +276,8 @@ reconstruct or relabel the original attribution.
 ### Data minimization and safe errors
 
 Ordinary request history must not retain or render request/response bodies,
-prompts, completions, reasoning content, tool arguments or results, credentials,
+prompts, completions, reasoning content or replay tokens, tool arguments or
+results, credentials,
 authentication/session tokens, headers, raw upstream errors, raw URLs, or arbitrary
 request fields. There is no request-body capture mode or opt-in archive feature.
 The separate [error log](#persistent-gateway-error-log) may retain failure details.
@@ -344,6 +345,10 @@ and transport error descriptions with URLs removed. Do not archive request bodie
 successful response content, or conversation traffic. Do not intentionally import
 secret values or authentication headers into the log. Raw upstream errors may echo
 request snippets or other sensitive material; truncation is not a privacy scrub.
+Before retaining an upstream body, redact a reasoning replay token (the
+`tmax-messages1:` marker and its payload) and record a redaction marker; if
+redaction cannot be applied, retain a neutral summary instead and mark truncation
+or an evidence gap. Token bytes must not be logged.
 Keep both log files restricted to the current OS user and do not upload them automatically.
 
 Each line is one compact JSON object for a terminal request with error evidence.

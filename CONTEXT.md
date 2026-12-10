@@ -355,6 +355,14 @@ gateway request. It equals the request protocol unless a protocol conversion
 applies.
 _Avoid_: Client protocol, translated protocol, destination protocol
 
+**Reasoning replay token**:
+An encoded, destination-scoped value a client carries in a protocol-defined
+reasoning field so a later converted request can restore the exact upstream
+reasoning blocks. It is client-held and not confidential; it is not a local
+conversation store, provider resource identity, or cross-provider reasoning
+conversion.
+_Avoid_: Reasoning cache, encrypted reasoning store, provider state, conversation ID
+
 **Model alias**:
 One route name that declares one or more protocols and one ordered list of
 explicit references to existing models, so callers get one shared gateway request
