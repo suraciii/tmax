@@ -10,7 +10,9 @@ own exceptional service behavior and provider evidence.
 
 The confirmed choices are a local personal tool, CLI-first access from any calling
 agent, a supplementary local Web interface, subscription information, and
-same-protocol gateway forwarding. Payment operations and protocol translation are
+gateway forwarding that preserves native protocols by default, with explicit
+provider-scoped [protocol conversion](../protocol-conversion/spec.md) for
+supported pairs. Payment operations and universal protocol normalization are
 excluded. The calling agent chooses and composes operations; tmax does not embed
 an assistant or an approval/workflow system.
 
@@ -28,7 +30,7 @@ an assistant or an approval/workflow system.
 | Equal-priority subscriptions should have predictable use | Rotate or balance every new request | Deterministic primary/standby selection; new sessions may use another eligible candidate without moving established ones |
 | Peak pricing should change future selections | Cron jobs rewrite agent configuration or interrupt sessions | Evaluate schedules when selecting a new destination; retain established conversation selections |
 | Existing configuration belongs to the user | Regenerate whole agent config from tmax state | Track owned changes and compare against inputs captured within execution; unrelated settings and concurrent edits must survive |
-| Clients and providers speak different APIs | Normalize all traffic through a universal message format | Forward native protocols without translation, as selected by the user; reject incompatible agent configurations |
+| Clients and providers speak different APIs | Normalize all traffic through a universal message format | Forward native protocols by default; add explicit provider-scoped conversion for finite, declared pairs and their declared losses; reject incompatible agent configurations |
 | Metadata resembles inference controls | Convert capability fields into request defaults | Metadata never chooses request values; only explicit gateway model effort maps or alias-candidate fixed effort resolve the native effort under the [routing contract](../model-routing/spec.md#request-parameters), without changing the selected backend |
 | Native login sessions are already maintained | Copy native refresh tokens into a central vault | Keep native sessions with their refresh owner and use only qualified sign-in/forwarding paths; no agent credential import |
 | Agent sessions are trapped in each native store | Build a central transcript store or continuously synchronize Agent stores | List native sessions read-only; import creates one new native session, leaves the source unchanged, and keeps only bounded provenance. No central copy or synchronization. |
@@ -107,6 +109,9 @@ flowchart TB
 Alias candidates are model references with optional alias-local settings, not
 independently managed objects. Account and subscription facts belong to providers;
 session bindings and observations are runtime state, not desired resources.
+A [protocol conversion](../protocol-conversion/spec.md) is a Provider transport
+declaration, not a principal object, a model, a route, or a second endpoint; it
+adds served protocols to the same Provider.
 
 Agent session portability adds no principal object. It reads native sessions from
 AgentTarget stores and creates a native-owned session in another target; an Import
@@ -303,7 +308,7 @@ tmax retains the distinction between downstream authentication and upstream
 authorization but does not copy CLIProxyAPI's pooled-authorization product model.
 Each tmax provider is independently addressable through qualified model names;
 dynamic selection uses those candidates. Credential count is not subscription
-count. Protocol conversion and hidden replay remain excluded. The reference's
+count. Undeclared protocol conversion and hidden replay remain excluded. The reference's
 `access.api-keys` authenticate downstream clients; tmax upstream keys remain
 inside provider settings. Native-agent refresh ownership remains independent.
 
@@ -364,8 +369,10 @@ a time boundary. Request handling never creates management configuration.
 
 The gateway forwards provider-native payloads. It may resolve an alias, use a
 configured upstream path, and perform the documented authentication/header
-handoff. It must preserve native tool and stream structure rather than parse
-messages into a universal intermediate conversation representation.
+handoff. Except through an explicit [protocol conversion](../protocol-conversion/spec.md),
+it must preserve native tool and stream structure rather than parse messages into
+a universal intermediate conversation representation. A declared conversion
+implements one finite pair contract; it is not a general normalization layer.
 
 Transport support is explicit. HTTP streaming is not proof of WebSocket support.
 An agent that requires an unimplemented transport must be configured to a
@@ -378,7 +385,8 @@ request. For example, an upstream that ignores `previous_response_id` cannot
 serve an agent configuration that relies on server-side continuation. tmax must not fetch or
 invent missing history to hide this incompatibility. Unknown vendor extensions
 remain opaque; they are not proof of compatibility and must not be silently
-removed.
+removed. A declared conversion rejects such a request before dispatch instead of
+mapping it to local state.
 
 Provider-issued opaque IDs cannot be reliably classified just by their spelling.
 Changing an agent configuration's provider or upstream identity therefore requires
@@ -462,6 +470,7 @@ Management HTTP paths remain implementation-facing details, constrained by the
 shared operation and local browser-protection contracts.
 
 These implementation and integration obligations do not permit weakening the
-product contracts or adding protocol conversion. The target command grammar and
-configuration example are not evidence of provider entitlement or end-to-end
+product contracts or adding protocol conversion outside the declared
+[conversion contract](../protocol-conversion/spec.md). The target command grammar
+and configuration example are not evidence of provider entitlement or end-to-end
 native-route qualification.

@@ -55,8 +55,8 @@ A usage record contains only typed, content-free data:
 | --- | --- |
 | Time | Request receipt and admission time in UTC; admission time is absent when admission did not occur. |
 | Origin | Ordinary client request or explicit paid probe. A probe remains distinguishable and is not counted as client traffic by default. |
-| Requested model and protocol | Validated public model ID, recognized kind (`concrete`, `alias`, or `unknown`), and native protocol when established. |
-| Destination | Selected local provider and qualified model only after selection. Pre-selection rejections keep both absent. |
+| Requested model and protocol | Validated public model ID, recognized kind (`concrete`, `alias`, or `unknown`), and the request's native protocol when established. |
+| Destination | Selected local provider, qualified model, and resolved upstream protocol only after selection; when a [protocol conversion](../protocol-conversion/spec.md) applies, the conversion pair is destination evidence. Pre-selection rejections keep these absent. |
 | Native attribution | Safe local Agent target and native provider entry only when independently established by a qualified mechanism; otherwise unknown. |
 | Outcome and stage | Final outcome, terminal stage, and a controlled reason code when available. |
 | Usage counters | Exclusive input, output, cache-read, and cache-write token counters in tokens, each independently present or absent. |
@@ -133,10 +133,26 @@ added to input or output. A provider total counter is not stored as a derived
 bucket.
 
 Counter recognition is protocol-scoped. A counter name is recognized only for the
-record's native protocol; a name from another protocol's family must not be used.
-When a recognized value and an unrecognized competing value would both affect one
-priced axis, the record is `ambiguous` for that axis and neither value enters a
-total.
+record's upstream protocol; a name from another protocol's family must not be
+used. When a recognized value and an unrecognized competing value would both
+affect one priced axis, the record is `ambiguous` for that axis and neither value
+enters a total.
+
+A converted request keeps its request protocol for grouping and its upstream
+protocol for counter interpretation. Its counters are normalized into the same
+exclusive buckets as native traffic; conversion does not make buckets comparable
+across protocols, and the requested protocol alone never identifies the counter
+family.
+
+A retained record written before upstream-protocol evidence existed has no such
+value. It is interpreted under its request protocol and is never reclassified as
+converted by current configuration.
+
+Adding upstream-protocol evidence changes the ledger's serialized schema. The
+store migrates to a distinct supported schema version; existing rows carry no
+upstream protocol and remain readable under their request protocol. A reader
+that does not support the version reports a typed unavailable state, never an
+empty ledger or native traffic.
 
 A record with no recognized counters is `unknown`. A record whose counters were
 partially observed or truncated is `partial`. A record with a conflicting value on

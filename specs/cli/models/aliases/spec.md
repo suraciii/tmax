@@ -45,7 +45,8 @@ possible duplicate execution/billing; response delivery is never spliced.
 
 | Candidate or identity condition | Observable contract |
 | --- | --- |
-| Candidate protocol coverage | Every candidate must publish every declared protocol. A command that would leave a declared protocol uncovered is rejected as `invalid_configuration` under `model_aliases.<id>.candidates`; split the route or drop the protocol. A candidate may publish protocols the route does not declare. |
+| Candidate protocol coverage | Every candidate must publish every declared protocol natively or through its Provider's declared [conversion](../../../protocol-conversion/spec.md). A command that would leave a declared protocol uncovered is rejected as `invalid_configuration` under `model_aliases.<id>.candidates`; split the route or drop the protocol. A candidate may publish protocols the route does not declare. |
+| Coverage failure detail | Name the affected candidate and protocol. When the Provider integration is eligible and the target endpoint exists, also name the conversion declaration that would serve it. The command never edits the Provider implicitly. |
 | `--protocol` on `model alias add` | Required at least once; declares the complete protocol list from `chat-completions`, `responses`, and `messages`. Repeated values are deduplicated and stored in canonical order. |
 | `--protocol` on `model alias update` | Replaces the complete declared protocol list; omitting it preserves the current list. A resulting empty list is rejected. |
 | Explicit `--candidate` operands | Preserve order; accept only registered qualified concrete models. Reject alias candidates, recursive aliases, bare providers, duplicates, and an empty list. |

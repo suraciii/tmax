@@ -54,6 +54,22 @@ Messages must use the base without an extra `/v1`; the native SDK appends
 warns that its built-in default `/v1` route is PAYG and needs a plan-specific
 override. A provider name must not hide that destination difference.
 
+### Gateway Responses conversion
+
+Under the shared [conversion eligibility](../spec.md#protocol-conversion-eligibility),
+the qualified Messages operation may receive `responses → messages` converted
+traffic. That local conversion remains in the Gateway: it does not declare a
+StepFun Responses operation, endpoint, model permission, or plan entitlement. A
+converted request uses the qualified Messages creation operation, plan base, API
+key, and client boundaries above; it must not select the PAYG base, another
+model, or another product.
+
+The [Responses to Messages contract](../../protocol-conversion/responses-messages/spec.md)
+owns request, response, stream, and loss semantics. StepFun's documented
+`output_config.effort` names do not establish thinking, summary, encrypted
+reasoning, or tool-replay behavior. Those remain native-control and runtime
+qualification questions.
+
 The [finite query-selector contract](../spec.md#supported-operations-and-resource-identity)
 applies to Messages creation: no query or the sole exact `beta=true` selector,
 preserved unchanged, not arbitrary query passthrough. Pi **1.2.0** uses
@@ -149,6 +165,9 @@ No provider-source quota rule input is qualified under
 - Messages creation retains the sole qualified selector when present and rejects
   undeclared selectors without dispatch. The accepted selector grants no new
   operation or beta-feature entitlement.
+- A declared Responses conversion reaches only the qualified Messages operation;
+  it adds no Responses operation, model permission, plan entitlement, or
+  reasoning-content guarantee.
 - Qualified streaming, tool-result, continuation, and auxiliary paths preserve
   selected plan access and truthful native identity without model/PAYG fallback.
 - Inference usage cannot masquerade as remaining Credit or enable an

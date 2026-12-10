@@ -281,7 +281,8 @@ Sources:
 ## Provider-specific contracts
 
 Ordinary OpenAI- or Anthropic-compatible API-key access reuses the shared
-configuration, secret-handling, agent, and same-protocol forwarding contracts.
+configuration, secret-handling, agent, forwarding, and declared
+[conversion](../protocol-conversion/spec.md) contracts.
 A different hostname or catalog entry alone does not require another spec.
 Compatibility must still be qualified; a familiar protocol name is not proof
 that the entire upstream API is supported.
@@ -390,20 +391,23 @@ not permission to repair the supplied base. The
 [configuration endpoint schema](../configuration/spec.md#provider-endpoints)
 owns the `endpoints` field for custom integrations only.
 
-Model protocol availability follows the provider's resolved endpoints, not a
-per-model approval list. An unverified model/protocol combination must not block
+Model protocol availability follows the provider's resolved endpoints and
+declared [protocol conversions](../protocol-conversion/spec.md), not a per-model
+approval list. An unverified model/protocol combination must not block
 publication, actual configuration, selection, or dispatch solely because tmax
 lacks upstream qualification evidence. Such evidence remains informational, not
 proof of support. The upstream decides whether the exact model accepts a request;
-tmax preserves its response without protocol conversion, implicit model changes,
-or fallback retries. Agent wire-format requirements, declared operation/transport
-boundaries, and original session/authorization bindings still apply.
+tmax preserves its response without undeclared protocol conversion, implicit
+model changes, or fallback retries. Agent wire-format requirements, declared
+operation/transport boundaries, and original session/authorization bindings still
+apply.
 
 Protocol declarations advertise availability, not a preferred request protocol.
 The client chooses its native protocol explicitly; gateway dispatch follows that
-protocol or rejects the request. Configuration guidance and new Web choices
-prefer Responses when both the upstream declaration and the client support it.
-This preference must not change existing selections, native defaults, or requests.
+protocol natively, through a declared conversion, or rejects the request.
+Configuration guidance and new Web choices prefer Responses when both the
+upstream declaration and the client support it. This preference must not change
+existing selections, native defaults, or requests.
 
 Every endpoint consumer must use this resolution: direct configuration, gateway
 dispatch, model compatibility checks, and provider discovery. Qualified
@@ -418,6 +422,9 @@ Endpoint changes remain explicit configuration changes. The operation and its
 optional dry run must report affected credential destinations, routes, native
 agent settings, and retained sessions under the shared activation and
 [continuity rules](../model-routing/spec.md#selection-and-continuity).
+Protocol-conversion declarations are separate Provider transport settings: they
+require a native target endpoint and follow the same activation and continuity
+boundaries under the [conversion contract](../protocol-conversion/spec.md).
 
 ### Gateway integration
 
@@ -431,6 +438,27 @@ quota operation, a login source, or an observation destination. Its
 authentication is the shared gateway key. The
 [gateway provider contract](../product/spec.md#gateway-provider) owns its
 provider projection, derived fields, revision, and delivery rules.
+
+### Protocol conversion eligibility
+
+An integration may declare the finite conversion pairs whose converted traffic
+its native operations may receive. Eligibility is required by a provider
+[conversion declaration](../protocol-conversion/spec.md#declaration-and-validation);
+the configuration rejects a pair the selected integration does not declare.
+
+| Integration | Eligible pairs | Boundary |
+| --- | --- | --- |
+| `custom` | Each supported pair, targeting a declared native base | The explicit base and its ordinary operation remain authoritative; no new operation, query, or path is added. |
+| `stepfun-token-plan` | `responses → messages` | Uses only the qualified Messages creation operation, plan path, key, and client boundaries. |
+| `tmax-gateway` | None | It serves its own protocols natively; converting at the derived gateway would be a second conversion boundary. |
+| Every other registered integration | None | A conversion declaration is rejected until that contract declares eligibility. |
+
+Eligibility adds no upstream protocol, endpoint, operation, authentication
+method, model, plan permission, or client identity. A converted request remains
+subject to the target operation's finite path and query set, transport, client
+and session requirements, and provider restrictions. Integration inspection
+exposes eligible pairs; it does not expose local provider declarations as
+integration facts.
 
 ## Supported operations and resource identity
 
@@ -484,11 +512,13 @@ limitations, not generic gateway capabilities.
 
 ### Custom integration
 
-`custom` is the registry ID for explicit same-protocol configuration of a service
-that does not use a known integration's endpoint map. It permits
+`custom` is the registry ID for explicit configuration of a service that does not
+use a known integration's endpoint map. It permits
 `chat-completions`, `responses`, and `messages` bases within one provider under
 the [endpoint schema](../configuration/spec.md#provider-endpoints). It declares
-API-key setup, not a generic login or refresh flow.
+API-key setup, not a generic login or refresh flow. It is eligible to serve the
+supported [protocol conversion](../protocol-conversion/spec.md) pairs from its
+declared native bases.
 
 Its finite creation surface is:
 
@@ -502,6 +532,9 @@ Each operation requires its exact configured model and provider authorization,
 plus any client/session requirements established by its qualified adapter.
 Endpoint declaration expresses configuration intent, not evidence that the
 custom service supports the operation or the client's required capabilities.
+Conversion eligibility permits only the declared request-to-native mapping; it
+does not qualify the service's response shape, streaming, tools, or reasoning
+behavior beyond the pair's stated limits.
 This generic declaration supplies no discovery, identity, quota, balance,
 ID-only resource, background, or WebSocket operation. Such capabilities must
 come from a separately qualified integration declaration, not a guessed path or

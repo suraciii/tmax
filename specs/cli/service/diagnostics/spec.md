@@ -42,8 +42,8 @@ Native provider/model selections are not a gateway access filter.
 | Request-history data | Contract |
 | --- | --- |
 | List row | Stable request handle, useful identity/time/outcome summaries, and relevant failure reasons; no full evidence or derivable inspect argv. |
-| Requested model | Retain public model ID, protocol, and recognized kind `concrete` or `alias`; preserve unknown/unrecognized/malformed distinctions under [Diagnostics](../../../diagnostics/spec.md). |
-| Selected model | Nullable `qualified_model`, the selected concrete `provider-id/model-id`; null before selection, never inferred from the requested alias. |
+| Requested model | Retain public model ID, request protocol, and recognized kind `concrete` or `alias`; preserve unknown/unrecognized/malformed distinctions under [Diagnostics](../../../diagnostics/spec.md). |
+| Selected model | Nullable `qualified_model`, the selected concrete `provider-id/model-id`, and the resolved upstream protocol; when a [conversion](../../../protocol-conversion/spec.md) applies, retain the pair as destination evidence. Null before selection, never inferred from the requested alias. `--protocol` filters the request protocol, not the upstream protocol. |
 | Native context | Nullable `target` and `agent_provider` require independently established attribution; unknown remains null after shared-key authentication. The selected upstream provider/authorization is distinct from the native provider name. |
 | Inspect attribution | Qualified evidence or explicit unknown, never guessed caller identity. Historical names/evidence survive entry/target changes or removal without relabeling, access revocation, or session-binding deletion. |
 | Result coverage | Process/reset scope and material limits/gaps. |

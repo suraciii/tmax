@@ -91,7 +91,7 @@ The chosen store is one embedded SQL database file
 | Readers | The CLI opens a read-only connection; the Web reads the same store through the existing local service. Write-ahead logging lets both proceed while the daemon writes. |
 | Coherence | One report holds one explicit read transaction from its first aggregate read to its last, so totals, gaps, and readings describe one committed snapshot; a concurrent commit is either fully before or fully after it. |
 | Durability | A committed record survives a process restart. A crash may lose only uncommitted batched records; the loss is reported as an unknown restart gap, never as a fabricated count. |
-| Schema | The store carries an integer schema version. Unsupported newer versions and corrupt stores are typed unavailable, never empty. |
+| Schema | The store carries an integer schema version. Adding upstream-protocol evidence migrates the store to the next version; existing rows carry no upstream protocol and are interpreted under their request protocol. Unsupported newer versions and corrupt stores are typed unavailable, never empty or misread. |
 | Privileges | The directory and file are restricted to the current operating-system user. File permissions are not encryption. |
 | Independent lifecycles | The store is separate from the in-memory request history, the error log, observations, input heads, session bindings, recovery state, and settings. Clearing one never clears another. |
 

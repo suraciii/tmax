@@ -251,7 +251,8 @@ redacted supported field values or null for absence/unavailability.
 `file_save` changes describe only the requested saved edit. `activation` changes
 describe the entire loaded-to-candidate difference, including pending manual
 changes and dependent upstream credentials, shared gateway-key/publication,
-endpoint/network, rule/input, listener, native-target, session, and startup effects.
+endpoint/conversion/network, rule/input, listener, native-target, session, and
+startup effects.
 Reload has no save changes. Catalog apply
 includes its complete effective activation impact. Affected resources, blockers,
 warnings, and next actions cover that full impact. No loaded baseline is not an

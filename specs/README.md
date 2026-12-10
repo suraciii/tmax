@@ -6,7 +6,7 @@ and the invariants it protects.
 - [Product](product/spec.md) — CLI-first access from any calling agent, provider
   instances, authentication, billing, direct and relayed delivery, and acceptance.
 - [Product design](product/design.md) — ownership, native provider entries, configuration
-  safety, operation boundaries, and native-protocol forwarding.
+  safety, operation boundaries, native-protocol forwarding, and declared conversion.
 - [Supervised service](service/spec.md) — native process recovery, explicit-stop
   suppression, independent login startup, and platform qualification;
   [service design](service/design.md) owns lifecycle coordination and cutover.
@@ -18,6 +18,13 @@ and the invariants it protects.
     quota evidence boundaries, guard policy, and retained-session behavior.
   - [Rule inputs](model-routing/inputs/spec.md) — scoped quota/reset facts,
     manual registration, source acquisition, freshness, and publication.
+- [Protocol conversion](protocol-conversion/spec.md) — explicit provider-scoped
+  request-to-upstream protocol pairs for the gateway: declaration, publication,
+  dispatch, continuity, and evidence; [design](protocol-conversion/design.md)
+  owns boundaries and loss policy.
+  - [Responses to Messages](protocol-conversion/responses-messages/spec.md) —
+    the supported pair's request, response, stream, tool, reasoning, usage, and
+    error mapping.
 - [Integration support](integrations/spec.md) — shared agent boundaries, provider
   qualification, and criteria for dedicated provider contracts.
   - [Capability projection design](integrations/design.md) — reasoning declarations,

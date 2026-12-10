@@ -142,8 +142,13 @@ metadata nor local metadata overrides choose, inject, cap, replace, or remove
 request values. A request's output budget (`max_tokens`, `max_output_tokens`,
 `max_completion_tokens`) is forwarded unchanged; the gateway never compares it
 with declared limits or candidates' capacity, and the upstream clamps or rejects
-it with its own error. Capability projection writes the same control declarations into
-the native agent's own selector fields under the
+it with its own error. One exception belongs to a declared
+[conversion pair](../protocol-conversion/spec.md): when the target protocol
+requires an output limit that the caller omitted, the pair may write the selected
+model's declared output capacity as a recorded protocol-required structural
+value. A supplied value is never compared, capped, or replaced. Capability
+projection writes the same control declarations into the native agent's own
+selector fields under the
 [shared agent boundary](../integrations/spec.md#agent-boundaries). It sets no
 default effort, level, budget, or thinking flag, and the native tool keeps
 ownership of thinking enablement, its request preferences, and any default the
@@ -152,11 +157,17 @@ user did not explicitly select in tmax.
 ### Model effort mapping and resolution
 
 The [model effort map](../configuration/spec.md#model-effort-maps) is a
-protocol-scoped, single-step caller-input to upstream-value dictionary. It applies
-inside the gateway for both concrete models and selected alias candidates, never
-inside a direct native entry. Explicit mappings can name user-selected
-correspondences; the gateway does not infer equivalent quality, clamp to a nearby
-level, or translate thinking toggles or budgets.
+request-protocol-scoped, single-step caller-input to upstream-value dictionary.
+It applies inside the gateway for both concrete models and selected alias
+candidates, never inside a direct native entry. Explicit mappings can name
+user-selected correspondences; the gateway does not infer equivalent quality,
+clamp to a nearby level, or translate thinking toggles or budgets.
+
+When a [protocol conversion](../protocol-conversion/spec.md) serves the request
+protocol, the map still keys on the request protocol and resolves before the
+conversion. The pair contract names the upstream control that receives the
+resolved value; the map does not become a cross-protocol key dictionary. A
+request whose own protocol is Messages has no configured effort map.
 
 Resolve effort only on the selected backend, in this precedence order:
 
@@ -195,7 +206,7 @@ effort vocabulary.
 | --- | --- |
 | Chat Completions | `reasoning_effort`; a present non-string effort is forwarded unchanged unless a fixed candidate value replaces it. Preserve all unrelated fields. |
 | Responses | `reasoning.effort`; a present non-string effort is forwarded unchanged unless fixed candidate effort replaces it. Preserve other members of `reasoning`. A nonobject, nonnull `reasoning` value is left untouched, even when a fixed effort exists. |
-| Messages | Configured model maps and candidate effort are unsupported and rejected explicitly; do not translate a thinking budget/toggle or assume a provider's effort encoding. Unconfigured requests retain existing forwarding behavior. |
+| Messages | Configured model maps and candidate effort are unsupported and rejected explicitly; do not translate a thinking budget/toggle or assume a provider's effort encoding. Unconfigured requests retain existing forwarding behavior. A conversion whose request protocol is Chat Completions or Responses resolves effort on that request protocol and writes the pair-defined upstream control; it does not make Messages a map protocol. |
 
 ### Backend-stable effort resolution
 
@@ -220,7 +231,8 @@ Unknown native extension fields remain opaque and preserved; their presence does
 not authorize an undeclared method/path under the
 [operation contract](../integrations/spec.md#supported-operations-and-resource-identity).
 Protocol-correct model resolution, explicit model effort mapping or candidate
-effort, and authorized authentication/header handling remain the permitted
+effort, authorized authentication/header handling, and a declared
+[protocol conversion](../protocol-conversion/spec.md) pair remain the permitted
 forwarding transformations under the [product contract](../product/spec.md#model-gateway).
 
 ## Model settings
@@ -229,10 +241,12 @@ Each Model is a child of one Provider, with a stable local identity and exact
 upstream model ID unique within that provider's namespace. Its public reference
 is `provider-id/model-id`; no cross-provider Model entity is introduced. Multiple
 native protocols may serve that Model with different capabilities and limits;
-protocol is not another component of identity. Priority settings belong to the
-Model and survive catalog refresh. Different providers expose distinct Models
-with independent settings even when their account or catalog entry matches.
-Choosing a Model also chooses its provider's authorization.
+protocol is not another component of identity. A declared conversion may add a
+served protocol, but it adds no native capability, model identity, or per-protocol
+Model. Priority settings belong to the Model and survive catalog refresh.
+Different providers expose distinct Models with independent settings even when
+their account or catalog entry matches. Choosing a Model also chooses its
+provider's authorization.
 
 Model IDs and capability metadata follow the catalog and evidence rules above.
 Discovery must not guess IDs or overwrite user-assigned priorities.
@@ -452,6 +466,9 @@ qualified metadata, and supported credential handoff. The entry references one
 tmax provider and selects its exact upstream model ID, without a
 redundant provider prefix. It does not require a model alias, a separately
 managed single-candidate route, or a tmax inference listener.
+A direct entry uses only a native endpoint; a protocol a Provider serves only
+through [protocol conversion](../protocol-conversion/spec.md) is not a native
+entry destination.
 
 A target with no selected models or default remains valid but incomplete for
 native model application. Qualified native authentication may still proceed
@@ -462,12 +479,13 @@ prerequisites. One target may contain both direct and relayed native entries;
 neither is a target-wide operating mode.
 
 The independent model gateway derives concrete mappings from enabled
-provider/model definitions and the provider's resolved protocol endpoints under
-[endpoint resolution](../integrations/spec.md#endpoint-resolution). The public
-ID is the model's qualified `provider-id/model-id`; requesting it fixes that
-model and its upstream authorization. Do not create a redundant route or
-`gateway.models` resource. Every holder of the current shared gateway key uses this
-same publication list, regardless of Agent registration, native selections, or
+provider/model definitions and the provider's served protocols under
+[endpoint resolution](../integrations/spec.md#endpoint-resolution) and
+[protocol conversion](../protocol-conversion/spec.md). The public ID is the
+model's qualified `provider-id/model-id`; requesting it fixes that model and its
+upstream authorization. Do not create a redundant route or `gateway.models`
+resource. Every holder of the current shared gateway key uses this same
+publication list, regardless of Agent registration, native selections, or
 defaults. A disabled, unavailable, incompatible, or unknown model must fail
 rather than search another provider, enroll a catalog model, or create
 configuration from a request.
@@ -477,19 +495,20 @@ configuration from a request.
 | Property | Contract |
 | --- | --- |
 | Public identity | Exact user-defined route name; it need not equal a catalog model ID or candidate's upstream model ID and is not combined with a protocol. |
-| Declared protocols | Required nonempty set from `chat-completions`, `responses`, and `messages`; the candidate list and policy apply to every declared protocol. |
-| Meaning | Named configuration referencing one or more existing provider-owned Models, not a new trained model, proof of identical weights or release versions, or protocol conversion. |
+| Declared protocols | Required nonempty set from `chat-completions`, `responses`, and `messages`; each must be served by every candidate natively or through that candidate's Provider conversion. The candidate list and policy apply to every declared protocol. |
+| Meaning | Named configuration referencing one or more existing provider-owned Models, not a new trained model, proof of identical weights or release versions, or a protocol conversion resource. |
 | Definition | One shared [model-alias declaration](../configuration/spec.md#model-aliases) per route name, managed by [`model alias` commands](../cli/models/aliases/spec.md#model-alias-commands); no separate mapping, route, publication, or account-pool resource. |
 
-Each alias must declare one or more native protocols and explicitly list one or
+Each alias must declare one or more served protocols and explicitly list one or
 more registered qualified concrete model names. The list must be nonempty and
 unique. Candidates must not be bare provider IDs or other model aliases. A
 one-candidate alias is allowed for a chosen public name, but an alias is never
 required to use a concrete model. The route name alone is the identity, so one
 name cannot select different candidates for different protocols.
-Every candidate must publish every declared protocol. A route that declares a
-protocol a candidate does not serve is invalid configuration. A candidate may
-publish protocols the route does not declare: capability is not publication.
+Every candidate must publish every declared protocol natively or through its
+Provider's declared conversion. A route that declares a protocol a candidate does
+not serve is invalid configuration. A candidate may publish protocols the route
+does not declare: capability is not publication.
 Each candidate is a Model reference plus alias-local settings, with no independent
 identity or lifecycle. It may select a fixed reasoning effort under
 [Request parameters](#request-parameters); changing that setting does not create
@@ -527,10 +546,11 @@ protocol scope. Reject a collision when applying configuration, not by silently
 choosing one interpretation at request time. A request for a protocol the route
 does not declare must fail before candidate selection; it must not be served from
 another record. Each candidate must expose the declared request protocol; request
-content never filters candidates. After concrete model lookup, resolve its
-protocol endpoint through the
-[shared integration authority](../integrations/spec.md#endpoint-resolution) and
-require that endpoint to exist for the incoming protocol.
+content never filters candidates. After concrete model lookup, resolve either the
+request protocol's native endpoint or the declared
+[conversion pair](../protocol-conversion/spec.md#supported-pairs) through the
+[shared integration authority](../integrations/spec.md#endpoint-resolution).
+Require the selected endpoint or pair target to exist before dispatch.
 
 Every candidate identifies its provider and authorization; there is no later
 account selector. A shared catalog entry, model-family name, or similar upstream ID must
@@ -560,15 +580,15 @@ missing.
 
 ```mermaid
 flowchart TB
-    Request["Incoming request model: public ID and native protocol"] --> Kind{"Concrete or alias?"}
+    Request["Incoming request model: public ID and request protocol"] --> Kind{"Concrete or alias?"}
     Kind -->|Concrete| Fixed["Resolve its one qualified concrete model"]
     Kind -->|Alias| Candidates["Resolve the alias's explicit concrete candidates"]
-    Fixed --> Eligible["Check native protocol, non-effort capabilities, and authorization"]
+    Fixed --> Eligible["Check served protocol (native endpoint or declared conversion), non-effort capabilities, and authorization"]
     Candidates --> Eligible
     Eligible --> Model["Keep concrete fixed; select an alias candidate by effective priority"]
-    Model --> Destination["Retain selected provider, model, and resolved endpoint"]
+    Model --> Destination["Retain selected provider, model, authorization, and native endpoint or conversion target"]
     Destination --> Effort["Resolve and validate effort only here; reject without replacement before binding publication"]
-    Effort --> Dispatch["Forward that model's exact upstream model ID and authorization; preserve native protocol"]
+    Effort --> Dispatch["Forward that model's exact upstream model ID and authorization; preserve the request protocol and convert once for the selected upstream protocol"]
 ```
 
 For a new selection, capture one coherent local admission snapshot: loaded
@@ -585,10 +605,11 @@ Pending file settings must not supply facts under a different loaded definition.
    published public ID and protocol. No Agent, native provider entry, selected
    subset, or target default is an inference admission requirement.
 2. Resolve the single concrete model or expand the alias's candidate
-   source. Exclude disabled providers or models, unavailable resolved protocol
-   endpoints, operation/transport or non-effort capability mismatches, and
-   unavailable authorizations. Effort cannot exclude or rerank a candidate.
-   Concrete access cannot expand to another model.
+   source. Exclude disabled providers or models, unavailable native endpoints or
+   conversion targets, ineligible conversion pairs, operation/transport or
+   non-effort capability mismatches, and unavailable authorizations. Effort
+   cannot exclude or rerank a candidate. Concrete access cannot expand to another
+   model.
 3. For a model alias, calculate each remaining model's effective priority
    under [Rule evaluation and explanation](#rule-evaluation-and-explanation) using
    that same snapshot and instant. Select the highest score; break ties by stable
@@ -601,7 +622,9 @@ Pending file settings must not supply facts under a different loaded definition.
 4. Resolve effort (fixed value, then explicit map, then identity) on the
    selected destination before publishing a new binding or dispatching. An
    undeclared or unknown value is forwarded unchanged; it neither rejects nor
-   replaces the destination. Use the selected model's provider authorization.
+   replaces the destination. Resolve the native endpoint or declared conversion
+   target for the same destination. Use the selected model's provider
+   authorization.
    If non-effort eligibility changes before dispatch, revalidate the fixed
    model or select again among the alias's eligible candidates only while the
    selection is unbound. Any repeated selection captures a new coherent snapshot
@@ -610,7 +633,7 @@ Pending file settings must not supply facts under a different loaded definition.
    send a request with stale authorization, or switch instances implicitly.
 5. Capture the selection evidence required by the
    [diagnostics contract](../diagnostics/spec.md#minimal-request-record) before
-   forwarding the exact upstream model ID. Record the actual decision snapshot,
+   dispatch. Record the actual decision snapshot,
    ordered rule outcomes and applicable normalized input basis, calendar/base
    fallback, effective priority, configured candidate effort, effort resolution,
    and selection or tie-break reason within its bounded allowlist. An
@@ -732,7 +755,8 @@ an independent stale quota check does not.
 
 Fallback is opt-in on each stateless model-alias definition. It uses
 only that alias's explicit candidates and preserves the admitted configuration,
-protocol, and request parameters. The gateway is a plain model provider for its
+request protocol, and request parameters. Each attempt resolves its own native
+endpoint or declared conversion for that candidate. The gateway is a plain model provider for its
 callers: any authenticated request is routed and forwarded unchanged, whatever
 client sends it and whether or not it carries complete independent context or
 upstream-owned continuation/resource references. A recognized native client
@@ -745,7 +769,7 @@ eligibility.
 
 | Condition | Request behavior |
 | --- | --- |
-| Configured upstream HTTP error or configured connection/transport failure before delivery | Select the highest-current-priority eligible, unattempted provider among the admitted alias candidates. Resolve its own endpoint, model, authorization, and explicit effort from the original request. |
+| Configured upstream HTTP error or configured connection/transport failure before delivery | Select the highest-current-priority eligible, unattempted provider among the admitted alias candidates. Resolve its own endpoint or declared conversion target, model, authorization, and explicit effort from the original request. Upstream failure classes are evaluated before client-protocol error rendering. |
 | A provider reports a qualified quota denial and the alias selected `quota_denials` | Record the denial before delivery, then select the highest-current-priority eligible, unattempted candidate. The denial remains suspension evidence for later requests. |
 | A provider has already been attempted | Never attempt that provider again within this request, including through another of its models. No delay, waiting queue, or same-provider retry loop. |
 | Later candidate fails request/effort validation | Reject; fallback cannot evade validation or silently change controls. |
@@ -799,13 +823,15 @@ candidates.
 
 Session-stable alias selection requires a reliably established conversation
 identity using supported native conversation identifiers and their origin scope,
-selected public ID, and protocol. The shared gateway key authenticates access,
+selected public ID, and request protocol. The shared gateway key authenticates access,
 not a caller or conversation; the key or model alone must never merge unrelated
 conversations. An Agent target/native provider may contribute scope only when
 independently established, not inferred from that key. This is request-correctness
 and continuation safety, not a permissions boundary between the user's tools.
-The binding retains the same provider instance, upstream model, resolved
-protocol endpoint, and authorization identity for later turns.
+The binding retains the same provider instance, upstream model, authorization
+identity, and either the native protocol endpoint or the declared conversion pair
+and target. The request protocol remains part of the binding key; the upstream
+protocol is destination evidence and cannot silently change between turns.
 Concurrent first requests for the same session must converge on one selection.
 Calendar and input-validity boundaries, candidate additions, new instances,
 priority/schedule/rule edits, rule reordering or disabling, and input replacement,
@@ -823,10 +849,10 @@ admission-time effort and configuration snapshot.
 Activation must block affected bound sessions, without reassignment, when their
 retained candidate leaves the alias's explicit list, the alias is disabled, or
 that definition's effective continuity changes. A disabled destination, removed
-upstream authorization, incompatible
-integration/protocol/base change, or another incompatible provider/alias edit
-likewise blocks continuation rather than silently moving the session. Changes to
-another candidate do not block an otherwise compatible retained destination.
+upstream authorization, incompatible integration/protocol/base change, removed or
+retargeted conversion pair, or another incompatible provider/alias edit likewise
+blocks continuation rather than silently moving the session. Changes to another
+candidate do not block an otherwise compatible retained destination.
 The operation and its optional dry run distinguish these blockers from
 new-session changes and identify affected alias definitions and bound sessions.
 Removing and later restoring membership, re-enabling the alias, or
@@ -924,7 +950,7 @@ Summaries show their identities, declared protocols, explicit candidates, and
 availability. Explicit detail and explanation reads expose metadata provenance,
 effective capabilities, base/effective priority, calendar fallback, and the
 [rule explanation](#rule-evaluation-and-explanation). Concrete inspection covers
-all supported native protocols unless explicitly filtered; inference and agent
+all supported served protocols unless explicitly filtered; inference and agent
 selection still require an explicit protocol. It reports each agent's capability
 projection under `native_projection`, keyed by `pi`, `omp`, `opencode`, `codex`,
 `hermes`, and `dsh`. The `opencode` entry adds a `protocols` map keyed by the model's
@@ -956,7 +982,7 @@ saved zone and UTC offset, separately from input validity/horizon boundaries.
 An acquisition timer does not promise a future fact or priority change.
 
 CLI and Web must provide a no-inference selection preview for an explicit model
-ID, native protocol, supplied instant, and any known client requirements. The
+ID, request protocol, supplied instant, and any known client requirements. The
 [CLI explanation contract](../cli/models/spec.md#model-explanation) owns operands
 and result fields.
 

@@ -12,10 +12,10 @@ own command contracts.
 
 | Command | Result |
 | --- | --- |
-| `integration list` | Compact stable integration IDs, protocols, endpoint-setup requirements, and authentication summaries. |
-| `integration inspect ID` | Fixed protocol bases/custom-base requirements, finite method/path operations and original-binding requirements, protocols/transports, authentication methods/login sources, supported input source/kind/scope/model coverage and normalized fields, noninteractive acquisition, restrictions, and known/unknown compatibility evidence. |
+| `integration list` | Compact stable integration IDs, protocols, endpoint-setup requirements, eligible conversion pairs, and authentication summaries. |
+| `integration inspect ID` | Fixed protocol bases/custom-base requirements, finite method/path operations and original-binding requirements, protocols/transports, eligible [conversion pairs](../../integrations/spec.md#protocol-conversion-eligibility), authentication methods/login sources, supported input source/kind/scope/model coverage and normalized fields, noninteractive acquisition, restrictions, and known/unknown compatibility evidence. |
 | `provider list` | Compact IDs/names, `source` (`upstream` or `gateway`), enabled/authentication state, billing/quota freshness, safe file/loaded quota suspension projections, and affected-target counts. |
-| `provider inspect ID` | File/loaded endpoints, configured/inherited/overridden/effective metadata and provenance, `source`, authentication `via`/known-or-unknown identity, model access, subscription/balance facts, revision-qualified file/loaded quota guard policy, safe file/loaded quota suspension status, input readiness, retained secret references, and file/loaded differences. The derived gateway provider additionally reports its route-name children and a `delivery` block whose `targets` array holds one `{target, entry, applied_delivery}` item per declared relayed entry, with the last field shaped by [Agent result data](../agents/spec.md#agent-result-data). |
+| `provider inspect ID` | File/loaded endpoints, declared conversions and derived served protocols, configured/inherited/overridden/effective metadata and provenance, `source`, authentication `via`/known-or-unknown identity, model access, subscription/balance facts, revision-qualified file/loaded quota guard policy, safe file/loaded quota suspension status, input readiness, retained secret references, and file/loaded differences. The derived gateway provider additionally reports its route-name children and a `delivery` block whose `targets` array holds one `{target, entry, applied_delivery}` item per declared relayed entry, with the last field shaped by [Agent result data](../agents/spec.md#agent-result-data). |
 | `provider refresh ID --scope SCOPE` | Explicit qualified non-inference checks. `SCOPE` is `auth`, `models`, `quota`, or `all`; return each check/channel separately. Model discovery registers nothing. For the derived gateway provider `tmax`, see [Gateway provider refresh](#gateway-provider-refresh). |
 
 Provider integration discovery reads the built-in qualified registry without catalog,
@@ -104,6 +104,11 @@ route reports `key_rotated_not_reloaded` with `repair: tmax gateway restart`. Wh
 the shared key cannot be read, every route reports that failure and no request is
 sent.
 
+A converted route is probed with a request body accepted by its
+[conversion pair](../../protocol-conversion/responses-messages/spec.md), and the
+route item reports the request protocol. The probe adds no conversion, does not
+qualify an unlisted field or tool, and remains paid-inference evidence only.
+
 Quota check data:
 
 | Field | Contract |
@@ -137,8 +142,8 @@ actual supported IDs instead of promising guessed integrations.
 
 | Command | Requested change |
 | --- | --- |
-| `provider add ID [--endpoint P URL]... [EDIT]` | Create one instance, optionally without authentication, subscription, or models. Use `--set metadata` and `--set integration` for scalar selections; only custom integrations accept protocol bases. |
-| `provider update ID [--endpoint P URL]... [--clear-endpoint P]... [EDIT]` | Edit selected scalar fields/protocol entries, preserving other settings. At least one edit is required. |
+| `provider add ID [--endpoint P URL]... [--conversion P=TARGET]... [EDIT]` | Create one instance, optionally without authentication, subscription, or models. Use `--set metadata` and `--set integration` for scalar selections; only custom integrations accept protocol bases. |
+| `provider update ID [--endpoint P URL]... [--clear-endpoint P]... [--conversion P=TARGET]... [--clear-conversion P]... [EDIT]` | Edit selected scalar fields/protocol entries/conversions, preserving other settings. At least one edit is required. |
 | `provider rename OLD NEW` | Rename the local ID and all dependent qualified references, preserving identity. |
 | `provider remove ID` | Remove contained settings after reference checks, with retained-secret/native disclosures. |
 | `provider failure-reset ID` | Explicitly clear this provider's current consecutive failure streak and fixed-priority override; preserve settings, history, bindings, and quota facts. Supports effect-free dry-run. |
@@ -173,6 +178,17 @@ form one validated change; omitted entries remain unchanged. The
 [endpoint schema](../../configuration/spec.md#provider-endpoints) owns selector
 validation and the meaning of an omitted custom base.
 
+`--conversion P=TARGET` adds/replaces exactly one
+[protocol conversion](../../configuration/spec.md#provider-protocol-conversions)
+entry; repeat for distinct request protocols. `--clear-conversion P` removes only
+that entry, not endpoints or models. Reject a duplicate request protocol and a
+set/clear pair for the same protocol. Conversion, endpoint, and integration edits
+form one validated change; an ineligible pair, missing native target, native
+request protocol, chain, or unsupported pair is rejected as `invalid_configuration`
+under `providers.<id>.conversions`. Dry runs report affected aliases, relayed
+entries, and bound sessions under
+[configuration impact](../configuration/spec.md#configuration-impact-data).
+
 | Provider `FIELD` | Scalar type and clear behavior |
 | --- | --- |
 | `metadata`, `integration` | Strings; clear removes the selection, subject to valid explicit integration/mapping requirements. Metadata change is not a rename. |
@@ -192,10 +208,12 @@ validation and the meaning of an omitted custom base.
 | `failure_policy` | Clear-only container; remove the policy. |
 | `quota_guard.max_observation_age_seconds` | Positive integer seconds; default `3600` when the policy table is enabled. |
 | `quota_guard` | Clear-only container; remove the policy. |
+| `conversions` | Clear-only container; remove every protocol conversion after impact checks. |
 
 Clear also accepts `endpoints`, `overrides`, `subscription`, `subscription.charge`,
-and `quota_guard`. Clearing endpoints may combine with protocol operands to
-rebuild the table atomically. Subscription clear does not cancel upstream;
+`quota_guard`, and `conversions`. Clearing endpoints may combine with protocol operands to
+rebuild the table atomically; clearing conversions may combine with conversion
+operands in the same way. Subscription clear does not cancel upstream;
 charge clear makes price unknown. Refresh never rewrites these facts.
 Authentication uses dedicated commands, not scalar auth edits.
 
@@ -203,6 +221,8 @@ Authentication uses dedicated commands, not scalar auth edits.
 tmax provider update opencode-go --set subscription.charge.amount 20.00 --set subscription.charge.currency USD
 tmax provider update opencode-go --clear subscription.charge
 tmax provider update opencode-go --set quota_guard.max_observation_age_seconds 3600
+tmax provider update stepfun --conversion responses=messages
+tmax provider update stepfun --clear-conversion responses
 tmax provider update opencode-go --clear quota_guard
 tmax provider add custom-gateway --set integration custom --endpoint chat-completions https://gateway.example/openai/v1 --endpoint messages https://gateway.example/anthropic
 tmax provider update custom-gateway --endpoint responses https://gateway.example/responses/v1
@@ -234,6 +254,9 @@ protocol's base.
 - `kind`: `known` or `custom`.
 - `setup`: `fixed` or `explicit_bases`.
 - `endpoints`: one fixed `EndpointMap` for a known integration, empty for custom.
+- `conversion_pairs`: finite `{from: P, to: P}[]` the integration permits under
+  [protocol-conversion eligibility](../../integrations/spec.md#protocol-conversion-eligibility);
+  empty when it admits none.
 - `operations`: finite `{protocol, method, path_template,
   requires_original_binding}[]`, using declared operation strings and a boolean
   binding flag, not arbitrary request destinations.
@@ -247,19 +270,24 @@ replace registry qualification.
 
 `ProviderEndpointView` contains `snapshot_state` (`available`, `absent`, or
 `unavailable`), `configuration_revision` (string-or-null), `configured`
-(null or `{endpoints: EndpointMap}`), `resolution`
+(null or `{endpoints: EndpointMap, conversions: ConversionMap}`), `resolution`
 (null or the object below), and string-or-null `reason_code`. Absent snapshot,
 missing provider, and unreadable data remain distinct, not empty resolutions.
 
+`ConversionMap` maps a request protocol to a native target protocol. It is empty
+when no conversion is configured and never merges an integration's eligible pairs
+with local declarations.
+
 Resolution contains `kind` (`known` or `custom`),
-`source` (`integration` or `explicit_bases`), `endpoints: EndpointMap`, and
-`unavailable_protocols: P[]`.
+`source` (`integration` or `explicit_bases`), `endpoints: EndpointMap`,
+`conversions: ConversionMap`, `served_protocols: P[]` (native plus converted),
+and `unavailable_protocols: P[]` (neither).
 A resolved base is config evidence, not connectivity/authentication/transport or
 continuation qualification.
 
 `provider inspect` returns `data.endpoints = {file, loaded}`, one view per snapshot.
-Routine add/update summarizes the endpoint change and saved/loaded outcome; use
-inspect for both complete views. Dry-run and endpoint failures return
+Routine add/update summarizes the endpoint/conversion change and saved/loaded
+outcome; use inspect for both complete views. Dry-run and endpoint/conversion failures return
 `data.endpoint_resolution` for the evaluated candidate when available, with
 [config impact](../configuration/spec.md#configuration-impact-data). Candidate
 bases are not claimed saved, loaded, reachable, or reserved.
