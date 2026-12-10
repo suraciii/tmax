@@ -187,25 +187,59 @@ fn read(store: &Store) -> Result<Heads> {
         return Ok(Heads::default());
     };
     inputs::check_historical_field_uniqueness(&bytes).map_err(|_| invalid_record())?;
-    let heads: Heads = serde_json::from_slice(&bytes).map_err(|_| invalid_record())?;
-    // Reading is not publishing: one stored record this build cannot use is
-    // never judged again by this build's parser, and only an unreadable file
-    // fails closed. A regional integration id is canonicalised when exactly
-    // one known candidate owns the stored endpoint fingerprint.
-    let mut canonical = Heads::default();
-    for (_, mut head) in heads.heads {
+    let stored: Value = serde_json::from_slice(&bytes).map_err(|_| invalid_record())?;
+    // Reading is not publishing. A stored record is used only when this build
+    // can reproduce its identity exactly: the fact data itself is never judged
+    // again, but a record whose binding carries fields this build would drop is
+    // not evidence about any live binding. A regional integration id is
+    // canonicalised when exactly one known candidate owns the stored endpoint
+    // fingerprint, and colliding canonical bindings stay ineligible.
+    let mut heads = Heads::default();
+    for (key, value) in stored
+        .get("heads")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Ok(mut head) = serde_json::from_value::<Head>(value.clone()) else {
+            continue;
+        };
+        if !identity_matches(value, &head.binding, key) {
+            continue;
+        }
         if let Some(id) = canonical_integration(&head.binding) {
             head.binding.integration = id;
         }
-        canonical
-            .heads
-            .entry(signature(&head.binding))
-            .or_insert(head);
+        let canonical = signature(&head.binding);
+        if heads.heads.remove(&canonical).is_none() {
+            heads.heads.insert(canonical, head);
+        }
     }
-    for (key, state) in heads.quota {
-        canonical.quota.entry(key).or_insert(state);
+    for (key, value) in stored
+        .get("quota")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Ok(state) = serde_json::from_value::<QuotaState>(value.clone()) else {
+            heads.unavailable_quota.insert(key.clone());
+            continue;
+        };
+        if !identity_matches(value, &state.binding, key) {
+            heads.unavailable_quota.insert(key.clone());
+            continue;
+        }
+        heads.quota.insert(key.clone(), state);
     }
-    Ok(canonical)
+    Ok(heads)
+}
+/// Whether a stored record carries exactly the identity this build computes for
+/// it: no binding field was dropped on the way in, and the record owns its key.
+fn identity_matches(record: &Value, binding: &Binding, key: &str) -> bool {
+    record
+        .get("binding")
+        .is_some_and(|stored| serde_json::to_value(binding).is_ok_and(|typed| typed == *stored))
+        && signature(binding) == key
 }
 /// The one canonical id a stored regional fingerprint belongs to, when exactly
 /// one candidate owns it and its destination matches what was recorded.
@@ -2471,7 +2505,11 @@ mod tests {
                 .unwrap()
                 .remove(field);
             store.write_json(STATE, &damaged).unwrap();
-            assert_eq!(read(&store).unwrap_err().code, "invalid_record");
+            // A record missing an authority field is never applied, and the
+            // affected binding stays unavailable; the rest of the store reads.
+            let quarantined = read(&store).unwrap();
+            assert!(quarantined.quota.is_empty());
+            assert_eq!(quarantined.unavailable_quota.len(), 1);
             let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
             let blocked = quota_suspension_for_binding(
                 &snapshot,
@@ -2808,6 +2846,84 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_quota_row_never_claims_a_live_binding() {
+        let (_dir, store, config) = go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding_in_view(
+            &runtime,
+            runtime.loaded.as_ref().unwrap(),
+            "go-a",
+        )
+        .unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        record_quota_denial(
+            &store,
+            &config,
+            "go-a",
+            scope,
+            "0",
+            &provider_integration::QuotaDenial { window: None },
+        )
+        .unwrap();
+        // The row keeps the live key but describes another authorization
+        // owner: its authority is ambiguous, so it may neither suspend nor
+        // resume the live binding.
+        let mut value = serde_json::to_value(read(&store).unwrap()).unwrap();
+        let quota = value["quota"].as_object_mut().unwrap();
+        let (key, mut foreign) = quota
+            .iter()
+            .next()
+            .map(|(key, row)| (key.clone(), row.clone()))
+            .unwrap();
+        foreign["binding"]["provider_identity"] = json!("another-incarnation");
+        quota.insert(key, foreign);
+        store
+            .write_raw(STATE, &serde_json::to_vec(&value).unwrap())
+            .unwrap();
+        let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
+        let at = inputs::ExactInstant::from_chrono(Utc::now());
+        let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
+        assert_eq!(blocked["reason_code"], "quota_state_unavailable");
+    }
+
+    #[test]
+    fn an_extended_binding_never_aliases_a_live_binding() {
+        let (_dir, store, config) = go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding_in_view(
+            &runtime,
+            runtime.loaded.as_ref().unwrap(),
+            "go-a",
+        )
+        .unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        let captured = capture(&store, &config, "go-a", "quota").unwrap();
+        commit(&store, &captured, Ok(go_usage())).unwrap();
+        // A newer build adds a binding field. The record still parses, but its
+        // identity is not one this build can reproduce, so it is not evidence
+        // about the live binding.
+        let mut value = serde_json::to_value(read(&store).unwrap()).unwrap();
+        let heads = value["heads"].as_object_mut().unwrap();
+        let (key, mut extended) = heads
+            .iter()
+            .next()
+            .map(|(key, head)| (key.clone(), head.clone()))
+            .unwrap();
+        extended["binding"]["future_field"] = json!("newer-build");
+        heads.insert(key, extended);
+        store
+            .write_raw(STATE, &serde_json::to_vec(&value).unwrap())
+            .unwrap();
+        let heads = read(&store).unwrap();
+        assert!(heads.heads.is_empty());
+        let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
+        let at = inputs::ExactInstant::from_chrono(Utc::now());
+        assert!(quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).is_none());
+    }
+
+    #[test]
     fn directory_in_place_of_observations_is_unavailable() {
         let (_dir, store, config) = go_fixture();
         inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
@@ -3103,12 +3219,9 @@ mod tests {
                 .heads
                 .insert("wrong-key".into(), legacy_head.clone());
             store.write_json(STATE, &bad_key).unwrap();
-            // The record is keyed by its own binding, so a wrong stored key
-            // heals on read instead of failing the file.
-            assert_eq!(
-                inspect(&store, &config, "plan").unwrap()["billing"]["observation"],
-                before["billing"]["observation"]
-            );
+            // A record that does not own its key is not evidence, and it never
+            // fails the file for the providers it does not describe.
+            assert!(inspect(&store, &config, "plan").unwrap()["billing"]["observation"].is_null());
             let mut bad_fingerprint = legacy_head.clone();
             bad_fingerprint.binding.endpoint_contract =
                 signature(&std::collections::BTreeMap::<String, String>::new());
@@ -3132,13 +3245,17 @@ mod tests {
                 inspect(&store, &config, "plan").unwrap()["billing"]["state"],
                 "unknown"
             );
-            let mut collision = historical;
+            // Two differently keyed records that canonicalise to one binding,
+            // carrying different facts: neither may be selected.
+            let mut differing = canonical_head.clone();
+            differing.fact.as_mut().unwrap().revision = "different-fact".into();
+            let mut collision = historical.clone();
             collision
                 .heads
-                .insert(signature(&canonical_head.binding), canonical_head);
+                .insert(signature(&canonical_head.binding), differing);
             store.write_json(STATE, &collision).unwrap();
             let collision_bytes = std::fs::read(store.path(STATE).unwrap()).unwrap();
-            assert!(inspect(&store, &config, "plan").is_ok());
+            assert!(inspect(&store, &config, "plan").unwrap()["billing"]["observation"].is_null());
             assert_eq!(
                 std::fs::read(store.path(STATE).unwrap()).unwrap(),
                 collision_bytes

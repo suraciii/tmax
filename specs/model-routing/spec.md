@@ -693,10 +693,13 @@ not acquire quota semantics.
 | Suspension state unreadable | Exclude affected Go routing with `quota_state_unavailable`; do not infer recovery or overwrite the state |
 
 Stored observation records are evidence, not a schema contract. Reading never
-re-runs the current parser over a stored fact or refusal: a record this build
-cannot interpret keeps the shape it was written with, matches no live binding,
-and never fails the file. Only a state file that cannot be read at all fails
-closed under the row above.
+re-runs the current parser over stored fact data: a fact written by another
+build keeps the shape it was written with and never fails the file. A record is
+evidence about a live binding only when this build reproduces its identity
+exactly — the same binding fields and the key that owns it. Any other record
+matches no live binding; an unattributable suspension record leaves its stored
+key unavailable instead of suspending or resuming a live authorization. Only a
+state file that cannot be read at all fails closed under the row above.
 
 The running daemon checks suspended, enabled providers through their qualified
 non-inference quota API at most once per provider per 60 seconds. This recovery
