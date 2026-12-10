@@ -116,6 +116,10 @@ struct Heads {
     quota: BTreeMap<String, QuotaState>,
     #[serde(skip)]
     unavailable_quota: BTreeSet<String>,
+    /// Rows this build cannot attribute, kept verbatim so an unrelated write
+    /// never erases authority it does not understand.
+    #[serde(skip)]
+    preserved_quota: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -188,6 +192,18 @@ fn read(store: &Store) -> Result<Heads> {
     };
     inputs::check_historical_field_uniqueness(&bytes).map_err(|_| invalid_record())?;
     let stored: Value = serde_json::from_slice(&bytes).map_err(|_| invalid_record())?;
+    // The envelope is the store's shape, so it is validated once: a missing or
+    // mistyped section is unreadable authority, never an empty store.
+    let stored = stored.as_object().ok_or_else(invalid_record)?;
+    let head_rows = match stored.get("heads") {
+        Some(Value::Object(rows)) => rows,
+        _ => return Err(invalid_record()),
+    };
+    let quota_rows = match stored.get("quota") {
+        None => None,
+        Some(Value::Object(rows)) => Some(rows),
+        Some(_) => return Err(invalid_record()),
+    };
     // Reading is not publishing. A stored record is used only when this build
     // can reproduce its identity exactly: the fact data itself is never judged
     // again, but a record whose binding carries fields this build would drop is
@@ -195,12 +211,7 @@ fn read(store: &Store) -> Result<Heads> {
     // canonicalised when exactly one known candidate owns the stored endpoint
     // fingerprint, and colliding canonical bindings stay ineligible.
     let mut heads = Heads::default();
-    for (key, value) in stored
-        .get("heads")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    for (key, value) in head_rows {
         let Ok(mut head) = serde_json::from_value::<Head>(value.clone()) else {
             continue;
         };
@@ -215,23 +226,24 @@ fn read(store: &Store) -> Result<Heads> {
             heads.heads.insert(canonical, head);
         }
     }
-    for (key, value) in stored
-        .get("quota")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    for (key, value) in quota_rows.into_iter().flatten() {
         let Ok(state) = serde_json::from_value::<QuotaState>(value.clone()) else {
-            heads.unavailable_quota.insert(key.clone());
+            preserve(&mut heads, key, value);
             continue;
         };
         if !identity_matches(value, &state.binding, key) {
-            heads.unavailable_quota.insert(key.clone());
+            preserve(&mut heads, key, value);
             continue;
         }
         heads.quota.insert(key.clone(), state);
     }
     Ok(heads)
+}
+/// Keep one unattributable authority row exactly as stored: the binding is not
+/// evidence about any live authorization, and no later write may erase it.
+fn preserve(heads: &mut Heads, key: &str, row: &Value) {
+    heads.unavailable_quota.insert(key.into());
+    heads.preserved_quota.insert(key.into(), row.clone());
 }
 /// Whether a stored record carries exactly the identity this build computes for
 /// it: no binding field was dropped on the way in, and the record owns its key.
@@ -2885,6 +2897,46 @@ mod tests {
         let at = inputs::ExactInstant::from_chrono(Utc::now());
         let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
         assert_eq!(blocked["reason_code"], "quota_state_unavailable");
+        // An unrelated provider publishing a fact rewrites the file; the
+        // ambiguous row must survive byte for byte and stay unavailable.
+        let captured = capture(&store, &config, "go-b", "quota").unwrap();
+        commit(&store, &captured, Ok(go_usage())).unwrap();
+        let stored = read(&store).unwrap();
+        assert_eq!(stored.preserved_quota.len(), 1);
+        let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
+        let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
+        assert_eq!(blocked["reason_code"], "quota_state_unavailable");
+    }
+
+    #[test]
+    fn an_unreadable_envelope_blocks_admission_and_stays_untouched() {
+        let (_dir, store, config) = go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding(&runtime, &config, "go-a").unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        let at = inputs::ExactInstant::from_chrono(Utc::now());
+        for bytes in [
+            &b"{\"heads\":{},\"quota\":[]}"[..],
+            &b"{\"quota\":{}}"[..],
+            &b"[]"[..],
+        ] {
+            store.write_raw(STATE, bytes).unwrap();
+            let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
+            let blocked =
+                quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
+            assert_eq!(blocked["reason_code"], "quota_state_unavailable");
+            // A refresh cannot proceed over authority it cannot read, so the
+            // stored bytes are never replaced.
+            assert_eq!(
+                capture(&store, &config, "go-b", "quota")
+                    .err()
+                    .expect("a refresh cannot read this state")
+                    .code,
+                "invalid_record"
+            );
+            assert_eq!(std::fs::read(store.path(STATE).unwrap()).unwrap(), bytes);
+        }
     }
 
     #[test]

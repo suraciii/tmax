@@ -107,7 +107,21 @@ fn acknowledge(store: &Store, heads: &Heads) {
 }
 
 pub(super) fn write_heads(store: &Store, heads: &Heads) -> Result<()> {
-    store.write_json(STATE, heads)?;
+    let mut value = serde_json::to_value(heads)
+        .map_err(|_| Error::new("storage_unavailable", "Unable to encode stored metadata"))?;
+    if !heads.preserved_quota.is_empty() {
+        let quota = value["quota"]
+            .as_object_mut()
+            .expect("serialized quota map");
+        for (key, row) in &heads.preserved_quota {
+            // A row this build cannot attribute is written back byte for byte;
+            // a trusted row for the same key always wins.
+            quota.entry(key.clone()).or_insert_with(|| row.clone());
+        }
+    }
+    let bytes = serde_json::to_vec(&value)
+        .map_err(|_| Error::new("storage_unavailable", "Unable to encode stored metadata"))?;
+    store.write_raw(STATE, &bytes)?;
     acknowledge(store, heads);
     Ok(())
 }
