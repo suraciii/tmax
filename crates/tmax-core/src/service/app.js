@@ -717,16 +717,17 @@ const value = name => $('f-'+name)?.value ?? '';
 function failureConditionFields(prefix, conditions) {
   return field(prefix+'-statuses','HTTP 错误状态码',(conditions?.http_statuses || (conditions ? [] : [429])).join(', '),{help:'逗号分隔的 400–599 整数，例如 429, 503。留空表示不匹配 HTTP 状态码。'})+
     '<div class="form-grid">'+field(prefix+'-connection','连接建立失败',String(conditions?.connection_errors ?? !conditions),{options:[['false','不匹配'],['true','匹配']]})+
-    field(prefix+'-transport','传输中断 / 响应读取失败',String(conditions?.transport_errors ?? false),{options:[['false','不匹配'],['true','匹配']]})+'</div>';
+    field(prefix+'-transport','传输中断 / 响应读取失败',String(conditions?.transport_errors ?? false),{options:[['false','不匹配'],['true','匹配']]})+
+    field(prefix+'-quota','接入方确认的配额拒绝',String(conditions?.quota_denials ?? false),{options:[['false','不匹配'],['true','匹配']],help:'只匹配接入方以结构化证据确认的配额拒绝，不按普通 HTTP 状态码推断。'})+'</div>';
 }
 function failureConditionArguments(prefix, path, clears) {
   const text=value(prefix+'-statuses').trim();const statuses=text?text.split(',').map(status=>status.trim()):[];
   if(statuses.some(status=>!/^\d{3}$/.test(status)||Number(status)<400||Number(status)>599))throw Error('HTTP 状态码必须是逗号分隔的 400–599 整数。');
   if(new Set(statuses).size!==statuses.length)throw Error('HTTP 状态码不能重复。');
-  const connection=value(prefix+'-connection')==='true',transport=value(prefix+'-transport')==='true';
-  if(!statuses.length&&!connection&&!transport)throw Error('请至少选择一种错误条件。');
+  const connection=value(prefix+'-connection')==='true',transport=value(prefix+'-transport')==='true',quota=value(prefix+'-quota')==='true';
+  if(!statuses.length&&!connection&&!transport&&!quota)throw Error('请至少选择一种错误条件。');
   if(!statuses.length)clears.push(path+'.http_statuses');
-  return [...(statuses.length?[path+'.http_statuses',statuses.join(',')]:[]),path+'.connection_errors',String(connection),path+'.transport_errors',String(transport)];
+  return [...(statuses.length?[path+'.http_statuses',statuses.join(',')]:[]),path+'.connection_errors',String(connection),path+'.transport_errors',String(transport),path+'.quota_denials',String(quota)];
 }
 function bindPolicyFields(mode, container) {
   const update=()=>{const enabled=value(mode)==='configured';$(container).hidden=!enabled;$(container).querySelectorAll('input,select,textarea').forEach(input=>input.disabled=!enabled);};
@@ -877,7 +878,7 @@ function providerFailureState(data, id) {
     const heading=`<h3 class="subheading">${escapeHtml(title)}</h3>`;
     if(!failure||!Object.hasOwn(labels,failure.state))return heading+notice('检查结果未提供可识别的错误策略状态，无法判断连续错误次数或固定优先级。请刷新重试。','warning');
     const trigger=failure.trigger_reason;
-    const triggerText=trigger?[trigger.status?`HTTP ${trigger.status}`:'',({upstream_connection_failed:'连接建立失败',upstream_transport_failed:'传输中断'}[trigger.reason_code] || trigger.reason_code || '')].filter(Boolean).join(' · ') || '未知':'无';
+    const triggerText=trigger?[trigger.status?`HTTP ${trigger.status}`:'',({upstream_connection_failed:'连接建立失败',upstream_transport_failed:'传输中断',quota_suspended:'配额拒绝'}[trigger.reason_code] || trigger.reason_code || '')].filter(Boolean).join(' · ') || '未知':'无';
     const unavailable=failure.state==='unavailable';
     const status=projection&&failure.state==='active'?'已保存策略投影：固定优先级有效':labels[failure.state];
     return heading+`<div class="detail-facts">${fact('策略状态',status)}${fact('当前连续错误次数',!unavailable&&Number.isSafeInteger(failure.consecutive_failures)?String(failure.consecutive_failures):'未知')}${fact(projection?'投影固定优先级':'当前路由固定优先级',unavailable?'未知':failure.active_priority==null?'未生效':preciseInteger(failure.active_priority))}${fact('触发时间',unavailable?'未知':failure.triggered_at || '暂无')}${fact('到期时间',unavailable?'未知':failure.expires_at || '暂无')}${fact('触发错误',unavailable?'未知':triggerText)}</div>`+

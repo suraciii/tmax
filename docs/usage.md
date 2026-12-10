@@ -461,8 +461,9 @@ tmax provider update cpa-us2 --clear failure_policy
 
 Connection-establishment failures can be opted into with
 `fallback.connection_errors`; ambiguous transport failures use
-`fallback.transport_errors`. Provider counting uses the corresponding fields
-under `failure_policy.errors`. HTTP 5xx and ambiguous transport fallback can
+`fallback.transport_errors`; provider-qualified quota denials use
+`fallback.quota_denials`. Provider counting uses the corresponding fields under
+`failure_policy.errors`. HTTP 5xx and ambiguous transport fallback can
 duplicate execution or billing; configure them only when that trade-off is
 acceptable. Unknown clients, retained sessions, upstream-owned resource state,
 local rejection, and requests whose response delivery has begun cannot use
@@ -471,14 +472,28 @@ the last upstream rejection or transport failure, with a bounded attempt chain
 in gateway request details. Failed attempts also appear in the separate local
 [error log](#gateway-error-log), even if a later fallback succeeds.
 
+`fallback.quota_denials` matches only denials the provider integration recognizes
+from structured evidence, whatever HTTP status carries them; it never infers
+depletion from a bare 402 or 429. OpenCode Go reports an exhausted included
+allowance or an exhausted balance behind `Use balance` this way. The denial is
+recorded before fallback, so later requests skip that account even when this one
+succeeds elsewhere:
+
+```sh
+tmax model alias update deepseek-v4.1-flash --set fallback.quota_denials true
+```
+
 ## Confirmed quota suspension
 
 By default, a confirmed OpenCode Go quota denial suspends that provider from
-gateway routing. A generic HTTP 429 does not establish quota exhaustion. The
+gateway routing. A generic HTTP 402 or 429 does not establish quota exhaustion. The
 successfully saved suspension survives restarts and is distinct from both the
 optional quota guard and the provider's enabled setting. A qualified successful
 quota check that confirms all windows are available clears it; failed or unknown
 checks do not. An announced reset is a recheck hint, not proof of recovery.
+OpenCode Go currently reports these denials as HTTP 429 with
+`error.type = GoUsageLimitError` or HTTP 402 whose `metadata.source` is
+`go_balance`; both suspend only the affected provider.
 While the daemon runs with the configuration loaded, enabled suspended providers
 are checked through the quota API at most once per provider per 60 seconds.
 Retained destinations remain blocked rather than moving to another provider.
@@ -501,6 +516,9 @@ automatic suspension without checking upstream availability or changing the
 enabled setting; an explicitly disabled provider remains disabled. A new
 confirmed denial or qualified exhausted observation can suspend it again. The
 Web provider detail also displays the loaded and saved views and offers resume.
+tmax does not read Console balances, so adding balance upstream does not clear a
+saved suspension by itself; confirm the change and resume the provider when the
+account should be tried again.
 
 ## Quota guard
 

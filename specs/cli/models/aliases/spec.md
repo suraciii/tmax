@@ -33,6 +33,7 @@ owns candidate and protocol eligibility.
 | `continuity` | `session` or `stateless`; clear restores `session`. Applies to every caller of this definition and every declared protocol, not native Agent selections. |
 | `fallback.http_statuses` | Comma-separated unique HTTP error status integers, 400–599. |
 | `fallback.connection_errors`, `fallback.transport_errors` | Booleans selecting connection-establishment or ambiguous transport failures. |
+| `fallback.quota_denials` | Boolean selecting provider-recognized quota denials regardless of HTTP status; a bare status is never inferred as a denial. |
 | `fallback` | Clear-only container; removes fallback without changing candidates or continuity. |
 
 Scalar `EDIT` accepts the fields above; use separate candidate reasoning-effort

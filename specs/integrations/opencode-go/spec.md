@@ -307,19 +307,27 @@ Do not infer an `exhausted` state from the consumed percentage. Passing a reset
 announcement alone cannot recover quota locally. An old retained observation is
 dated evidence, not a new suspension event on daemon startup or inspection.
 
-A qualified inference quota denial is HTTP `429` with a complete JSON error whose
-`error.type` is `GoUsageLimitError`. The optional `metadata.limitName` identifies
-`rolling`, `weekly`, or `monthly`; unknown names do not create a window identity.
-Generic 429s, capacity errors, malformed or truncated bodies, and errors from
-another provider integration do not qualify. Suspension must be recorded before
-request fallback or downstream delivery, without changing the original HTTP
-status, headers, or body. No workspace identifier or raw error body is required
-in suspension diagnostics.
+A qualified inference quota denial is a complete JSON error on an inference
+destination in one of two shapes. HTTP `429` with `error.type`
+`GoUsageLimitError` reports an exhausted included allowance; the optional
+`metadata.limitName` identifies `rolling`, `weekly`, or `monthly`, and unknown
+names do not create a window identity. HTTP `402` with `error.type`
+`invalid_request_error` and `metadata.source` `go_balance` reports that paid
+continuation is unavailable because the funded balance is empty while
+`Use balance` is enabled; it supplies no window identity. The structured
+`metadata.source` distinguishes this denial from an ordinary invalid request,
+whose generic `invalid_request_error` type never qualifies. Generic 402s and
+429s, capacity errors, malformed or truncated bodies, and errors from another
+provider integration do not qualify. Suspension must be recorded before request
+fallback or downstream delivery, without changing the original HTTP status,
+headers, or body. No workspace identifier or raw error body is required in
+suspension diagnostics.
 Inspection is limited to the gateway response-inspection byte budget and a
 two-second total error-body deadline. Only a complete body within both bounds
 may establish suspension. On expiry, oversize, or read failure, preserve the
 retained prefix and remaining response stream without classifying exhaustion.
-This deadline applies only to Go HTTP 429 error inspection, never generation.
+This deadline applies only to Go error inspection for the denial statuses
+above, never generation.
 
 The optional included-allowance `quota_guard` remains separate from confirmed
 blocking access. Its observation-age bound is user policy, not provider freshness.

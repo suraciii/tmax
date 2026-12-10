@@ -56,21 +56,42 @@ pub(crate) struct QuotaDenial {
     pub window: Option<String>,
 }
 
+/// Statuses the OpenCode Go integration may use for a qualified quota denial.
+/// This is integration knowledge: a generic 402 or 429 never qualifies.
+pub(crate) fn quota_denial_candidate(provider: &Provider, status: u16) -> bool {
+    matches!(status, 402 | 429) && integration_id(provider).ok() == Some("opencode-go")
+}
+
 pub(crate) fn quota_denial(provider: &Provider, status: u16, body: &[u8]) -> Option<QuotaDenial> {
-    if status != 429 || integration_id(provider).ok()? != "opencode-go" {
+    if !quota_denial_candidate(provider, status) {
         return None;
     }
     let body: Value = serde_json::from_slice(body).ok()?;
-    if body.get("error")?.get("type")?.as_str()? != "GoUsageLimitError" {
-        return None;
+    match (status, body.get("error")?.get("type")?.as_str()?) {
+        // The included Go allowance is exhausted; the optional window names
+        // which allowance the provider reported.
+        (429, "GoUsageLimitError") => {
+            let window = body
+                .get("metadata")
+                .and_then(|metadata| metadata.get("limitName"))
+                .and_then(Value::as_str)
+                .filter(|name| matches!(*name, "rolling" | "weekly" | "monthly"))
+                .map(str::to_owned);
+            Some(QuotaDenial { window })
+        }
+        // "Use balance" is enabled but the funded balance is empty; the
+        // provider supplies structured balance evidence and no window.
+        (402, "invalid_request_error")
+            if body
+                .get("metadata")
+                .and_then(|metadata| metadata.get("source"))
+                .and_then(Value::as_str)
+                == Some("go_balance") =>
+        {
+            Some(QuotaDenial { window: None })
+        }
+        _ => None,
     }
-    let window = body
-        .get("metadata")
-        .and_then(|m| m.get("limitName"))
-        .and_then(Value::as_str)
-        .filter(|name| matches!(*name, "rolling" | "weekly" | "monthly"))
-        .map(str::to_owned);
-    Some(QuotaDenial { window })
 }
 fn map(values: &[(&str, &str)]) -> BTreeMap<String, String> {
     values
@@ -1441,6 +1462,39 @@ mod tests {
         let unknown =
             br#"{"error":{"type":"GoUsageLimitError"},"metadata":{"limitName":"secret"}}"#;
         assert_eq!(quota_denial(&go, 429, unknown).unwrap().window, None);
+        let balance = br#"{"error":{"type":"invalid_request_error","message":"Your OpenCode Go limit is used up"},"metadata":{"workspace":"wrk_1","source":"go_balance","action":{"kind":"add_balance"}}}"#;
+        assert_eq!(quota_denial(&go, 402, balance).unwrap().window, None);
+        assert!(quota_denial(&other, 402, balance).is_none());
+        assert!(quota_denial(&go, 400, balance).is_none());
+        assert!(
+            quota_denial(
+                &go,
+                402,
+                br#"{"error":{"type":"invalid_request_error","message":"Invalid tool arguments"}}"#
+            )
+            .is_none()
+        );
+        assert!(
+            quota_denial(
+                &go,
+                402,
+                br#"{"error":{"type":"invalid_request_error"},"metadata":{"source":"other"}}"#
+            )
+            .is_none()
+        );
+        assert!(quota_denial(&go, 402, br#"{"error":{"type":"GoUsageLimitError"}}"#).is_none());
+        assert!(
+            quota_denial(
+                &go,
+                429,
+                br#"{"error":{"type":"invalid_request_error"},"metadata":{"source":"go_balance"}}"#
+            )
+            .is_none()
+        );
+        assert!(!quota_denial_candidate(&other, 402));
+        assert!(quota_denial_candidate(&go, 402));
+        assert!(quota_denial_candidate(&go, 429));
+        assert!(!quota_denial_candidate(&go, 503));
     }
     #[test]
     fn inference_operations_allow_only_declared_messages_beta_selector() {

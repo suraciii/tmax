@@ -89,8 +89,12 @@ fn read(store: &Store) -> Result<Snapshot> {
                         .status
                         .is_some_and(|status| !(400..600).contains(&status))
                     || trigger.reason_code.as_deref().is_some_and(|reason| {
-                        !["upstream_connection_failed", "upstream_transport_failed"]
-                            .contains(&reason)
+                        ![
+                            "upstream_connection_failed",
+                            "upstream_transport_failed",
+                            "quota_suspended",
+                        ]
+                        .contains(&reason)
                     })
                     || trigger.status.is_none() && trigger.reason_code.is_none()
             })
@@ -106,6 +110,7 @@ pub fn matches(conditions: &FailureConditions, status: Option<u16>, reason: Opti
     status.is_some_and(|status| conditions.http_statuses.contains(&status))
         || reason == Some("upstream_connection_failed") && conditions.connection_errors
         || reason == Some("upstream_transport_failed") && conditions.transport_errors
+        || reason == Some("quota_suspended") && conditions.quota_denials
 }
 
 impl Snapshot {
@@ -527,6 +532,7 @@ mod tests {
                         http_statuses: vec![429, 503],
                         connection_errors: true,
                         transport_errors: false,
+                        quota_denials: false,
                     },
                     consecutive_failures: 2,
                     priority: -40,
@@ -955,6 +961,58 @@ mod tests {
         let state = inspect(&store, &config, "p", at(6)).unwrap();
         assert_eq!(state["active_priority"], -40);
         assert_eq!(state["trigger_reason"]["status"], 503);
+    }
+
+    #[test]
+    fn quota_denials_are_an_explicit_failure_class_without_status_inference() {
+        let selected = FailureConditions {
+            quota_denials: true,
+            ..Default::default()
+        };
+        assert!(matches(&selected, Some(402), Some("quota_suspended")));
+        assert!(matches(&selected, None, Some("quota_suspended")));
+        assert!(!matches(&selected, Some(402), None));
+        let unselected = FailureConditions::default();
+        assert!(!matches(&unselected, Some(402), Some("quota_suspended")));
+    }
+
+    #[test]
+    fn quota_denial_penalty_survives_state_validation_with_a_reason_only_trigger() {
+        let (_directory, store, original, identity, authorization) = fixture();
+        let mut config = original.clone();
+        let policy = config
+            .providers
+            .get_mut("p")
+            .unwrap()
+            .failure_policy
+            .as_mut()
+            .unwrap();
+        policy.errors = FailureConditions {
+            quota_denials: true,
+            ..Default::default()
+        };
+        policy.consecutive_failures = 1;
+        save(&store, &config);
+        inputs::reconcile(&store, &original, &config, &[]).unwrap();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let policy_epoch = epoch(&store, &config, "p").unwrap();
+        record(
+            &store,
+            &config,
+            "p",
+            &identity,
+            &authorization,
+            &policy_epoch,
+            false,
+            Some(402),
+            Some("quota_suspended"),
+            at(0),
+        )
+        .unwrap();
+        let state = inspect(&store, &config, "p", at(0)).unwrap();
+        assert_eq!(state["state"], "active");
+        assert_eq!(state["trigger_reason"]["status"], Value::Null);
+        assert_eq!(state["trigger_reason"]["reason_code"], "quota_suspended");
     }
 
     #[test]

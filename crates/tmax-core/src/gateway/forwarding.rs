@@ -396,9 +396,10 @@ pub(super) async fn forward(
         let mut quota_state_failed = false;
         let result = match result.map_err(reqwest::Error::without_url) {
             Ok(response)
-                if response.status() == StatusCode::TOO_MANY_REQUESTS
-                    && crate::provider_integration::integration_id(provider).ok()
-                        == Some("opencode-go") =>
+                if crate::provider_integration::quota_denial_candidate(
+                    provider,
+                    response.status().as_u16(),
+                ) =>
             {
                 let inspected = tokio::select! {
                     biased;
