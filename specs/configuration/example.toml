@@ -140,11 +140,6 @@ integration = "custom"
 chat-completions = "https://gateway.example/openai/v1"
 messages = "https://gateway.example/anthropic"
 
-# Gateway-only pair: Responses requests use the declared Messages base and
-# operation. This adds no upstream Responses operation or model capability.
-[providers.custom-gateway.conversions]
-responses = "messages"
-
 # Synthetic model declarations illustrate a user-chosen map, not hosted support.
 [providers.custom-gateway.models."example-model".overrides]
 reasoning = true
