@@ -871,6 +871,16 @@ test('only an unqualified reset is printed as approximate', async () => {
   }
 })
 
+test('a denial is named as the provider answer, never as an unavailable read', async () => {
+  const { locales } = (await moduleWith(inertReact())).__pure
+  // A denial is a definite answer; "unknown" and "unavailable" stay reserved
+  // for reads that produced no answer at all.
+  assert.match(locales.en.quotaDenied, /denied/i)
+  assert.doesNotMatch(locales.en.quotaDenied, /unavailable|unknown/i)
+  assert.match(locales.zh.quotaDenied, /拒绝/)
+  assert.doesNotMatch(locales.zh.quotaDenied, /不可用|未知/)
+})
+
 test('a denial reason renders word for word, not re-bounded', async () => {
   const row = [{ label: { key: 'weekly' }, basis: 'consumed_percent', percent: 3 }]
   const provider = access => ({

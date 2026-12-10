@@ -131,7 +131,7 @@ function quotaSection(data,id,mode='detail') {
     : '';
   const access=display?.access;
   const accessLine=access?.state==='denied'
-    ? `<p class="quota-denial">供应商报告当前额度不可用${access.reason?` · 原因 <code>${escapeHtml(access.reason)}</code>`:''}</p>`
+    ? `<p class="quota-denial">供应商报告额度被拒绝${access.reason?` · 原因 <code>${escapeHtml(access.reason)}</code>`:''}</p>`
     : '';
   const table=rows.length
     ? `<div class="quota-table">${rows.map(quotaRow).join('')}</div>`

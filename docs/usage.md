@@ -308,7 +308,9 @@ refresh retains the last dated fact instead of clearing it, and retrieval time
 is not a provider measurement time. A provider-reported plan denial, such as
 `allowed=false` with `reason=quota_exceeded`, is still a successful observation:
 the card shows the provider's counters and raw reason and labels the denial,
-rather than reporting a failed refresh or inferring a reset. Each integration
+rather than reporting a failed refresh or inferring a reset. A denial is the
+provider's definite answer, so surfaces label it as one; "unknown" and
+"unavailable" stay reserved for reads that produced no answer. Each integration
 keeps its own boundary in
 its contract: [Kimi](../specs/integrations/kimi-coding-plan/spec.md#membership-quota-and-renewal),
 [GLM](../specs/integrations/glm-coding-plan/spec.md#allowance-and-monitor-evidence),
