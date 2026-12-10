@@ -9,29 +9,13 @@ import { apply } from '../index.js'
 import { CONNECT_TIMEOUT_MS, INVENTORY_TIMEOUT_MS, REFRESH_TIMEOUT_MS, resolveHome } from '../host/cli.js'
 import { composeInventory, readInventory } from '../host/inventory.js'
 import { providerIds } from '../host/ownership.js'
-import { mapBilling, normalizeDaemonDiscovery, normalizeSharedKeyState } from '../host/snapshot.js'
+import { normalizeDaemonDiscovery, normalizeSharedKeyState } from '../host/snapshot.js'
 
 // ---------------------------------------------------------------------------
 // Fixtures: the reviewed state contract and the latest CLI envelopes behind it.
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/state.json', import.meta.url), 'utf8'))
 
-test('billing access carries a denial verbatim and stays null without one', () => {
-  // Sources without an access projection stay null instead of an empty object.
-  assert.equal(mapBilling({ observations: { billing: { display: {} } } }).access, null)
-  // A denial without words names only its state.
-  const unnamed = mapBilling({
-    observations: { billing: { display: { access: { state: 'denied' } } } },
-  }).access
-  assert.deepEqual(unnamed, { state: 'denied' })
-  // The provider's raw reason is carried unchanged, whitespace included.
-  const named = mapBilling({
-    observations: {
-      billing: { display: { access: { state: 'denied', reason: 'quota\u00a0exceeded' } } },
-    },
-  }).access
-  assert.deepEqual(named, { state: 'denied', reason: 'quota\u00a0exceeded' })
-})
 const fixtureCase = fixture.cases.connectedHomeOwned
 
 /** The one target this DSH home declares. `__HOME__` is substituted per test. */

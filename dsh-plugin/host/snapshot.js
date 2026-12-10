@@ -68,7 +68,7 @@ function mapRouteModel(model) {
   }
 }
 
-export function mapBilling(data) {
+function mapBilling(data) {
   const observations = object(data.observations)
   const billing = object(observations.billing)
   const display = object(billing.display)
@@ -80,23 +80,7 @@ export function mapBilling(data) {
     observedAt: text(object(billing.observation).observed_at),
     notes: list(display.notes).filter(note => typeof note === 'string'),
     rows: list(display.rows).map(mapQuotaRow),
-    access: mapQuotaAccess(display.access),
   }
-}
-
-/**
- * The provider's own allowance answer, carried beside the counters so a denied
- * read never looks like a measured window. `state` is the only interpreted word;
- * `reason` stays the provider's raw value.
- */
-function mapQuotaAccess(access) {
-  const source = object(access)
-  const state = text(source.state)
-  if (state === null) return null
-  const mapped = { state }
-  const reason = text(source.reason)
-  if (reason !== null) mapped.reason = reason
-  return mapped
 }
 
 function mapSuspension(data) {

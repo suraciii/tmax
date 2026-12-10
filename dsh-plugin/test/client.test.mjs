@@ -871,40 +871,6 @@ test('only an unqualified reset is printed as approximate', async () => {
   }
 })
 
-test('a denial is named as the provider answer, never as an unavailable read', async () => {
-  const { locales } = (await moduleWith(inertReact())).__pure
-  // A denial is a definite answer; "unknown" and "unavailable" stay reserved
-  // for reads that produced no answer at all.
-  assert.match(locales.en.quotaDenied, /denied/i)
-  assert.doesNotMatch(locales.en.quotaDenied, /unavailable|unknown/i)
-  assert.match(locales.zh.quotaDenied, /拒绝/)
-  assert.doesNotMatch(locales.zh.quotaDenied, /不可用|未知/)
-})
-
-test('a denial reason renders word for word, not re-bounded', async () => {
-  const row = [{ label: { key: 'weekly' }, basis: 'consumed_percent', percent: 3 }]
-  const provider = access => ({
-    id: 'denied',
-    billing: { kind: 'plan_allowance', state: 'observed', freshness: 'fresh', notes: [], rows: row, access },
-  })
-  // The nonbreaking space is the provider's own punctuation; collapsing it
-  // would rewrite the evidence instead of showing it.
-  const state = {
-    ...connected,
-    providers: { tmax: [provider({ state: 'denied', reason: 'quota\u00a0exceeded' }), provider(null)] },
-  }
-  const page = await mountPage(withState(state))
-  try {
-    await page.mount()
-    const tree = await page.click('tabQuota')
-    const notes = collectNodes(tree, node => node.props?.className === 'tmx-note')
-    assert.equal(notes.length, 1, 'a provider without an access answer has no denial note')
-    assert.match(textOf(notes[0]), /quotaDenied/)
-    assert.match(textOf(notes[0]), /quota\u00a0exceeded/u, 'the raw reason, whitespace preserved')
-  } finally {
-    page.restore()
-  }
-})
 test('next action is the one step that can change the reported state', async () => {
   const { nextAction } = (await moduleWith(inertReact())).__pure
   const applied = { owner: 'settings', scope: 'profile_scoped' }
