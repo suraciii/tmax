@@ -19,7 +19,7 @@ gateway ownership remains with the [product contract](../product/spec.md#model-g
 | Callers send fields the target cannot represent | Drop unknown fields and report success | Reject unsupported fields; permit only an explicitly bounded discard list with declared effects. A success must not hide a semantic loss. |
 | A caller omits a value the target requires | Invent a fixed default or reject every such request | Permit one pair-declared structural substitution where the target cannot express omission. The Responses-to-Messages pair uses the selected model's declared output capacity for the required `max_tokens`; the source is recorded, and any other missing required value is rejected. |
 | A caller expects server-side continuation | Store converted responses locally or map IDs across providers | Keep the gateway stateless for conversion. Reject provider-side state requests rather than emulate a store or create cross-provider identity. |
-| Reasoning is requested | Convert encrypted reasoning, signatures, or summaries | Convert only an effort control the pair defines. Reasoning content, summaries, signatures, and encrypted content have no cross-provider equivalence and are not synthesized. |
+| Reasoning is requested | Convert encrypted reasoning, signatures, or summaries | Convert only an effort control the pair defines. Carry exact upstream reasoning blocks in a destination-scoped, client-held replay token when requested; never synthesize readable reasoning, a readable summary, or local state. |
 | The client protocol is authoritative | Rewrite the response to the upstream protocol's identity | Keep the request protocol's shape and public model identity; keep upstream identity in diagnostics. A converted response must read as the protocol the caller selected. |
 | A conversion fails after delivery starts | Retry or splice another candidate | Never replay or splice after delivery. Emit the request protocol's terminal failure and retain partial evidence. |
 
@@ -52,6 +52,11 @@ A relayed DSH entry then selects `step-5-preview` with protocol `responses` and 
 `openai-responses` native API. The same alias can keep its native protocols for
 other clients. A direct entry to `stepfun` cannot select `responses`, because
 only the gateway has the conversion.
+
+When reasoning is enabled, DSH requests `reasoning.encrypted_content` and replays
+the returned reasoning item. The pair seals the upstream's exact thinking blocks
+into that field, scoped to the destination, so a reasoning-enabled tool loop does
+not depend on a local reasoning store.
 
 The StepFun contract currently qualifies `step-5-preview`. Using another Step
 model in this scenario requires its own provider-scope and model-authorization
@@ -98,7 +103,55 @@ states. The lowest common denominator silently loses semantics; a rich model
 becomes a second provider protocol with its own compatibility claims. Pair
 contracts keep each loss local, testable, and attributable to one declared
 mapping. They also let the product add one pair without widening every other
-pair's promises.
+pair's promises. This is a product boundary, not a ban on shared implementation
+helpers: a pair may use an internal representation as long as its own contract,
+loss list, and rejects remain authoritative.
+
+## Prior art
+
+Three comparable gateways were reviewed at pinned commits:
+
+| Gateway | Product scope | Protocol strategy | Relevant evidence |
+| --- | --- | --- | --- |
+| [Magpie](https://github.com/yetone/magpie) `8eba3cc` | Personal local gateway for coding agents | Serves Chat Completions, Responses, Messages, and Gemini for every model through one internal representation; relays natively when possible, otherwise translates; previous-response continuity in memory. | [`ir.go`](https://github.com/yetone/magpie/blob/8eba3ccf41cfff8ed533a370e6c0721dc641b2c6/internal/gateway/ir.go), [`claudeseal.go`](https://github.com/yetone/magpie/blob/8eba3ccf41cfff8ed533a370e6c0721dc641b2c6/internal/claudeseal/claudeseal.go), [`native_endpoints.go`](https://github.com/yetone/magpie/blob/8eba3ccf41cfff8ed533a370e6c0721dc641b2c6/internal/provider/native_endpoints.go) |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) `8aaf875` | Local multi-provider proxy for CLI clients | Directed source-to-target translator registry; automatic conversion; no shared request IR; signature carry and a local signature cache. | [`registry.go`](https://github.com/router-for-me/CLIProxyAPI/blob/8aaf875c8dddf577d47f57b01206bdffa255ddbb/sdk/translator/registry.go), [`parts.go`](https://github.com/router-for-me/CLIProxyAPI/blob/8aaf875c8dddf577d47f57b01206bdffa255ddbb/internal/translator/common/parts.go), [`claude_openai-responses_request.go`](https://github.com/router-for-me/CLIProxyAPI/blob/8aaf875c8dddf577d47f57b01206bdffa255ddbb/internal/translator/claude/openai/responses/claude_openai-responses_request.go) |
+| [sub2api](https://github.com/Wei-Shaw/sub2api) `741c287` | Multi-tenant subscription quota distribution | Responses-centered compatibility bridge across Anthropic, Chat Completions, and Gemini; automatic routing; account pools and billing. | [`apicompat/types.go`](https://github.com/Wei-Shaw/sub2api/blob/741c287a78c0d70dbfeaed0c7d2ee7a84f962495/backend/internal/pkg/apicompat/types.go), [`upstream_protocol_routing.go`](https://github.com/Wei-Shaw/sub2api/blob/741c287a78c0d70dbfeaed0c7d2ee7a84f962495/backend/internal/service/upstream_protocol_routing.go) |
+
+These are source-reading observations at the pinned commits, not runtime
+qualification of those products.
+
+What the comparison confirms:
+
+- **Automatic N×M translation is practical but expensive.** Magpie's internal
+  representation grows provider-specific parts; CLIProxyAPI silently drops
+  unrepresentable content parts unless a whole turn would be emptied; sub2api
+  carries a large compatibility bridge with explicit degradation patches. tmax's
+  explicit pair, closed-world rejects, and recorded losses remain a deliberate
+  truthfulness tradeoff, not an absence of ambition.
+- **An encoded reasoning replay carrier is the transferable technique.** Magpie
+  seals each native Messages block with its own marker; CLIProxyAPI carries the
+  Anthropic thinking signature in `encrypted_content` and marks redacted
+  thinking with a prefix. Both let a stateless Responses client replay Messages
+  reasoning. tmax adopts a destination-scoped token in the pair contract,
+  without a local signature cache.
+- **Native-first dispatch is already tmax behavior.** Both gateways prefer the
+  upstream's own protocol and translate only when it cannot serve the client.
+- **Per-model native endpoints are more precise but not adopted here.** Magpie
+  exposes several native APIs per model; tmax keeps Provider-level endpoint
+  availability because an unverified model/protocol combination is decided by
+  the upstream, not narrowed by per-model claims tmax cannot verify.
+- **Computed message phase is not adopted in v1.** Magpie derives
+  `commentary`/`final_answer` for Codex-style folding; tmax treats `phase` as
+  client echo, does not buffer an item to synthesize it, and declares the
+  omission.
+- **Do not copy the continuity and multi-tenant layers.** Magpie's in-memory
+  `previous_response_id` expansion, CLIProxyAPI's signature cache, and sub2api's
+  account pools, sticky scheduling, billing, and quota distribution are outside
+  tmax's single-user local product boundary.
+
+An implementation may still use a shared translator registry or event pipeline
+for maintainability. What stays prohibited is exposing or promising a universal
+client protocol: each declared pair owns its mapping, loss list, and tests.
 
 ## Why Provider scope
 
@@ -152,15 +205,15 @@ pair contract. It is not permission to drop arbitrary unknown fields.
 
 ## State boundary
 
-Conversion is stateless. A request is served from the content the caller sends.
-The Gateway does not:
+Conversion is stateless. A request is served from the content the caller sends,
+including any client-carried replay token. The Gateway does not:
 
 - store a converted request or response for a later turn;
 - translate `previous_response_id`, `conversation`, `store`, or `background` into
   local state;
 - reuse provider-issued IDs across requests or providers;
-- restore reasoning signatures, encrypted content, or thinking blocks from a
-  previous conversion; or
+- restore reasoning signatures, encrypted content, or thinking blocks from local
+  state; a pair may restore them only from a valid client-carried token; or
 - rebuild missing history.
 
 A synthesized response ID is response-local and non-resumable. Clients that
@@ -180,14 +233,15 @@ Reasoning is split into control and content:
 | Aspect | Converted | Reason |
 | --- | --- | --- |
 | Effort selection | Only where the pair names a target control | An explicit structural correspondence, never an inferred quality equivalence. |
-| Reasoning summary | No | A summary is not the source reasoning, and the target may not expose one. |
-| Thinking or reasoning text | No | Cross-provider content has no faithful representation. |
-| Encrypted content or signatures | No | They are provider-bound opaque material; local storage or synthesis would fabricate state. |
+| Reasoning summary | No readable summary | A summary is not the source reasoning, and the target may not expose one. |
+| Thinking or reasoning text | Encoded replay token only | The exact block can be carried, but it is not presented as a readable summary; the token payload itself is decodable. |
+| Encrypted content or signatures | Same-destination replay only | They are provider-bound encoded material; the client carries the token, and tmax keeps no cache. |
+| Reasoning replay token | Yes, when the client requests encrypted reasoning | Client-held; destination-scoped; exact native blocks; not a readable summary or resumable response identity. |
 | Disabled reasoning (`none`/`off`) | No | The target has no disable control; the pair omits the control and documents that the provider default may reason. |
 
-A client that requests reasoning output explicitly is either served the declared
-discard behavior or rejected by the pair contract; the choice belongs to that
-contract and its documented limitations.
+A client that requests encrypted reasoning asks for replay evidence, not a
+readable summary. The pair supplies an encoded token when it can and never invents
+a summary. A client that requires a readable reasoning summary is incompatible.
 
 ## Error boundary
 
@@ -216,6 +270,8 @@ contract fixes the mapping; the Gateway invariants are:
 - item creation precedes its deltas;
 - output indices are monotonic and stable for the delivered response;
 - content indices are stable within one message item;
+- a reasoning replay item is emitted only immediately before a following
+  assistant item; trailing thinking produces no token;
 - terminal status is derived from the upstream stop reason and usage;
 - a conversion or upstream protocol error after delivery becomes a terminal
   failure, not a truncated success; and

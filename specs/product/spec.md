@@ -755,6 +755,9 @@ documented mapping and loss. Cancellation must end upstream consumption as far
 as the upstream transport supports. Alias replacement, routing headers, and
 authorized credential handling must not become an undeclared protocol
 conversion.
+A declared pair may exchange an encoded, destination-scoped reasoning replay
+token that the client carries; the gateway must not store the token, synthesize
+reasoning content, or redirect the token to another destination.
 
 Native settings and requests own inference parameters except explicit model
 effort maps and alias-candidate fixed reasoning effort under

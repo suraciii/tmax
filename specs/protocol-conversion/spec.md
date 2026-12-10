@@ -171,7 +171,9 @@ owns the conversion-wide boundary.
   file, and cache identities are not converted, synthesized as resumable,
   reconstructed from local history, or redirected to another Provider. A request
   that requires provider-side state is rejected unless the pair contract defines
-  a stateless form.
+  a stateless form. A pair may carry exact upstream reasoning blocks in a
+  client-held, destination-scoped reasoning replay token; that token is not
+  server state, must not be stored, and must not be treated as resumable history.
 - **Structural validation.** Malformed tool pairing, unrepresentable content, or
   a request that cannot form a valid upstream operation is a local rejection.
   The gateway does not fabricate tool results, messages, or history.
@@ -186,7 +188,7 @@ owns the conversion-wide boundary.
   client's identity. Integration-specific native client and session requirements
   still apply.
 - **Declared discards.** A pair contract may discard only bounded operational
-  hints whose loss it states, such as cache-affinity hints, reasoning-output
+  hints whose loss it states, such as cache-affinity hints, reasoning-summary
   requests, or a reasoning-disable request with no target-protocol equivalent.
   The discard and its effect must be visible in documentation and must not change
   the requested text, tool calls, stop conditions, or authentication. Anything
@@ -204,6 +206,9 @@ owns the conversion-wide boundary.
   do not cross the conversion boundary. Protocol association identifiers the
   pair explicitly maps, such as function-call correlation IDs, are not provider
   resource identities.
+- A pair may return an encoded reasoning replay token in a client-protocol field.
+  It is client-held replay evidence scoped to the same destination, not a
+  provider resource identifier, a readable reasoning summary, or a local cache.
 - Status conversion is finite and declared by the pair. A terminal status the
   pair cannot represent becomes an explicit protocol failure, not a silent
   success.
@@ -239,6 +244,7 @@ owns the conversion-wide boundary.
 | Invalid conversion declaration | Reject save, reload, validation, or startup as a whole; name the field path; activate nothing. |
 | Unsupported request field or value | Local rejection before dispatch with a stable conversion reason code and field path; no upstream contact, candidate replacement, or fallback. |
 | Required upstream input missing | Local rejection naming the missing value; no metadata-derived substitution. |
+| Sealed reasoning token on a native or differently scoped destination | Reject before dispatch; never forward the token to another upstream, drop it, re-sign it, or fallback with it. |
 | Upstream HTTP error | Convert the error envelope; preserve upstream status, type, message, and protocol-neutral retry hints. The alias fallback policy evaluates the upstream failure before client-facing rendering. |
 | Invalid upstream response before delivery | Local upstream-protocol failure; no delivered client stream. |
 | Invalid, unsupported, or truncated upstream stream after delivery | Failed terminal event, retained partial usage evidence, no splice or replay. |
@@ -262,6 +268,8 @@ target endpoint. The request protocol remains part of the binding key.
   Provider affects new sessions only.
 - Stateless aliases keep re-evaluating their declared candidates per request;
   delivery never begins from more than one attempt.
+- A request carrying a reasoning replay token is bound to that token's
+  destination; it cannot fallback to another destination or be silently moved.
 - In-flight requests keep their admission snapshot. Pre-dispatch blocking,
   session impact, and affected targets must be visible before activation under
   [configuration impact](../cli/configuration/spec.md#configuration-impact-data).
@@ -283,8 +291,8 @@ target endpoint. The request protocol remains part of the binding key.
 - A probe through a converted route reports both protocols and uses a
   conversion-valid bounded request. A probe is paid-inference evidence, not
   qualification of every field, tool, or stream.
-- No request body, converted payload, reasoning content, tool arguments, or
-  upstream event payload is retained in ordinary history.
+- No request body, converted payload, reasoning content, reasoning replay token,
+  tool arguments, or upstream event payload is retained in ordinary history.
 
 ## Impact preview
 
@@ -317,3 +325,6 @@ upstream.
    the ledger's counters are interpreted under the upstream protocol.
 10. A valid conversion removal blocks affected retained sessions without moving
     them, and a dry run reports those effects.
+11. A reasoning-enabled tool round trip returns an encoded reasoning item when
+    requested and restores it from the client's next request; a missing token is
+    never reconstructed, and a foreign or scope-mismatched token is rejected.
