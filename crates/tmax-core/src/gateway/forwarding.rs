@@ -436,8 +436,15 @@ pub(super) async fn forward(
                 }),
             ),
         };
+        let denial = result.as_ref().is_ok_and(|response| response.is_denial());
         if status.is_none_or(|status| status >= 400) {
-            attempt.record(&runtime, &mut flight.record, false, status, reason);
+            attempt.record(
+                &runtime,
+                &mut flight.record,
+                false,
+                status,
+                failure_accounting_reason(denial, reason),
+            );
         }
         attempts.resolve(status, reason);
         attempts.apply(&mut flight.record);
@@ -748,6 +755,17 @@ fn upstream_request_id(headers: &HeaderMap) -> Option<(String, bool)> {
                 (value[..end].to_owned(), end < value.len())
             })
     })
+}
+/// Failure-policy accounting uses the independently established upstream
+/// denial even when local observation persistence failed and the response
+/// reason stays `quota_state_unavailable` for diagnostics and fail-closed
+/// fallback.
+fn failure_accounting_reason(denial: bool, reason: Option<&str>) -> Option<&str> {
+    if denial {
+        Some("quota_suspended")
+    } else {
+        reason
+    }
 }
 fn record_fallback_error(response: UpstreamResponse, flight: &mut Flight) {
     let captured_at = Utc::now();

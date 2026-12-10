@@ -1016,6 +1016,81 @@ mod tests {
     }
 
     #[test]
+    fn false_quota_denials_preserve_legacy_policy_identity_and_persisted_state() {
+        #[derive(Serialize)]
+        struct LegacyConditions {
+            http_statuses: Vec<u16>,
+            connection_errors: bool,
+            transport_errors: bool,
+        }
+        #[derive(Serialize)]
+        struct LegacyPolicy {
+            enabled: bool,
+            errors: LegacyConditions,
+            consecutive_failures: u32,
+            priority: i64,
+            duration_seconds: i64,
+        }
+
+        let (_directory, store, config, identity, authorization) = fixture();
+        let policy = config.providers["p"].failure_policy.as_ref().unwrap();
+        assert!(!policy.errors.quota_denials);
+        let legacy = LegacyPolicy {
+            enabled: true,
+            errors: LegacyConditions {
+                http_statuses: vec![429, 503],
+                connection_errors: true,
+                transport_errors: false,
+            },
+            consecutive_failures: 2,
+            priority: -40,
+            duration_seconds: 60,
+        };
+        // The old serializer omitted no fields; a false quota_denials must not
+        // change the hash that keys persisted failure state.
+        assert_eq!(policy_signature(policy), signature(&legacy));
+        assert!(
+            serde_json::to_value(policy).unwrap()["errors"]
+                .get("quota_denials")
+                .is_none()
+        );
+
+        let binding = Binding {
+            identity: identity.clone(),
+            authorization: authorization.clone(),
+            policy: policy_signature(policy),
+        };
+        let mut states = BTreeMap::new();
+        states.insert(
+            signature(&binding),
+            State {
+                binding,
+                consecutive_failures: 2,
+                updated_at: at(1),
+                trigger: Some(Trigger {
+                    at: at(1),
+                    expires_at: at(100),
+                    priority: -40,
+                    status: Some(503),
+                    reason_code: None,
+                }),
+            },
+        );
+        store
+            .write_json(
+                STATE,
+                &Snapshot {
+                    states,
+                    reset_epochs: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+        let state = inspect(&store, &config, "p", at(2)).unwrap();
+        assert_eq!(state["active_priority"], -40);
+        assert_eq!(state["consecutive_failures"], 2);
+    }
+
+    #[test]
     fn active_penalty_survives_restart_success_and_errors_without_renewal_then_expires() {
         let (directory, store, config, identity, authorization) = fixture();
         outcome(

@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 fn yes() -> bool {
     true
 }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 /// Agents whose native default effort is a caller-facing name shaped by the model projection.
 pub(crate) const PROJECTED_EFFORT_AGENTS: &[&str] = &["dsh", "pi", "omp", "opencode"];
 /// Agents whose native default effort is a verbatim native value with no selector validation.
@@ -331,7 +334,10 @@ pub struct FailureConditions {
     #[serde(default)]
     pub transport_errors: bool,
     /// Select provider-recognized quota denials, whatever HTTP status carries them.
-    #[serde(default)]
+    ///
+    /// Omitted when false so a policy that never selected this condition keeps
+    /// its pre-existing serialized form and persisted failure-state identity.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub quota_denials: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

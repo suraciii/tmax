@@ -19,6 +19,20 @@ fn key_comparison_requires_exact_bytes() {
     assert!(!matches_key(b"abcx", b"abc"));
     assert!(!matches_key(b"ab", b"abc"));
 }
+
+#[test]
+fn failure_accounting_keeps_a_qualified_denial_when_persistence_failed() {
+    assert_eq!(
+        failure_accounting_reason(true, Some("quota_state_unavailable")),
+        Some("quota_suspended")
+    );
+    assert_eq!(
+        failure_accounting_reason(false, Some("upstream_connection_failed")),
+        Some("upstream_connection_failed")
+    );
+    assert_eq!(failure_accounting_reason(false, None), None);
+}
+
 #[tokio::test]
 async fn go_quota_inspection_waits_for_delayed_complete_json_and_replays_bytes() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
