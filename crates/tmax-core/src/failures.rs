@@ -419,7 +419,7 @@ pub(crate) fn inspect_loaded(
     let identity = runtime
         .loaded
         .as_ref()
-        .filter(|view| signature(&view.config) == signature(config))
+        .filter(|view| inputs::view_matches(&view.config, config))
         .and_then(|view| inputs::provider_scope_binding_in_view(&runtime, view, provider));
     Snapshot::capture(store, config)?.inspect(
         config,
@@ -449,7 +449,7 @@ pub fn epoch(store: &Store, config: &Config, provider: &str) -> Result<String> {
     let (identity, _) = if let Some(view) = runtime
         .loaded
         .as_ref()
-        .filter(|view| signature(&view.config) == signature(config))
+        .filter(|view| inputs::view_matches(&view.config, config))
     {
         inputs::provider_scope_binding_in_view(&runtime, view, provider)
     } else {

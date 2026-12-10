@@ -12,7 +12,12 @@ illustrates private persistence; it is never required setup input.
 ## Format and authority
 
 The canonical model-service table is `[gateway]`; a relayed Agent provider entry
-sources it by referencing the derived provider `tmax`. Readers accept one
+sources it by referencing the derived provider `tmax`. The derived provider is
+never user-authored state: a retained runtime view stores the desired
+configuration (the document without that provider), and any comparison of a
+stored view against a configuration uses that same desired form. Materializing
+the derived `tmax` provider leaves view identity unchanged. Adding, removing, or
+editing `[gateway]` changes that identity. Readers accept one
 historical spelling, the root `proxy` table, and canonicalize it on the next
 explicit save. Supplying both root names is invalid. Version-1 documents used the
 entry selectors `gateway = true` or `proxy = true`; a current document that
