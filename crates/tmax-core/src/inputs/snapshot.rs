@@ -9,9 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{
     exact::ExactInstant,
-    lineage::{
-        binding, config_signature, key, project_view, provider_scope_binding_in_view, view_matches,
-    },
+    lineage::{binding, key, project_view, provider_scope_binding_in_view, view_matches},
     model::{Binding, Runtime, View, revision},
     store::read_runtime,
     value::{availability_checked, same_models},
@@ -68,7 +66,6 @@ impl<'a> Snapshot<'a> {
                 if let Some(revision) = &saved_revision {
                     config::guard(store, revision)?;
                 }
-                let hash = config_signature(config);
                 let view = if loaded {
                     runtime
                         .loaded
@@ -80,7 +77,7 @@ impl<'a> Snapshot<'a> {
                     view.revision = saved_file
                         .filter(|file| {
                             Some(&file.revision) == saved_revision.as_ref()
-                                && config_signature(&file.config) == hash
+                                && view_matches(&file.config, config)
                         })
                         .map(|file| file.revision);
                     Some(view)

@@ -97,7 +97,7 @@ pub(super) fn project_view(old: &View, config: &Config) -> View {
     View {
         config: config.clone(),
         providers,
-        revision: if config_signature(&old.config) == config_signature(config) {
+        revision: if view_matches(&old.config, config) {
             old.revision.clone()
         } else {
             None
@@ -238,13 +238,12 @@ pub(crate) fn provider_scope_binding(
     config: &Config,
     provider: &str,
 ) -> Option<(String, String)> {
-    let hash = config_signature(config);
-    if config_signature(&runtime.saved.config) == hash {
+    if view_matches(&runtime.saved.config, config) {
         provider_scope_binding_in_view(runtime, &runtime.saved, provider)
     } else if let Some(view) = runtime
         .loaded
         .as_ref()
-        .filter(|view| config_signature(&view.config) == hash)
+        .filter(|view| view_matches(&view.config, config))
     {
         provider_scope_binding_in_view(runtime, view, provider)
     } else {
@@ -341,7 +340,7 @@ pub(super) fn selected_binding(
     } else {
         Some(&runtime.saved)
     }
-    .filter(|v| config_signature(&v.config) == config_signature(config))
+    .filter(|v| view_matches(&v.config, config))
     .ok_or_else(|| Error::new("inputs_changed", "Configuration binding is not current"))?;
     binding(view, runtime, provider, input)
         .ok_or_else(|| Error::new("unresolved_reference", "Input declaration does not resolve"))

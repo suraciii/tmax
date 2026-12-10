@@ -9,8 +9,8 @@ use super::{
     inspection::InputInspection,
     lifecycle::ensure_saved_view,
     lineage::{
-        config_signature, current_saved_binding, guard_reason, key, project_view, selected_binding,
-        token,
+        current_saved_binding, guard_reason, key, project_view, selected_binding, token,
+        view_matches,
     },
     model::{Channel, InputHead, InputValue, Runtime, revision},
     snapshot::use_projection,
@@ -100,14 +100,14 @@ async fn handle_impl(store: &Store, saved: Option<&Config>, request: &Request) -
                 }),
             ),
         };
-        if !loaded && config_signature(&runtime.saved.config) != config_signature(config) {
+        if !loaded && !view_matches(&runtime.saved.config, config) {
             runtime.saved = project_view(&runtime.saved, config);
         }
         if loaded
             && runtime
                 .loaded
                 .as_ref()
-                .is_none_or(|v| config_signature(&v.config) != config_signature(config))
+                .is_none_or(|v| !view_matches(&v.config, config))
         {
             runtime.loaded = Some(project_view(
                 runtime.loaded.as_ref().unwrap_or(&runtime.saved),

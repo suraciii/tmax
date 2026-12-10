@@ -3016,8 +3016,8 @@ mod tests {
         assert_eq!(evidence["reason_code"], "quota_state_unavailable");
     }
 
-    /// The same Go fixture, plus the derived gateway provider a real
-    /// configuration always carries once the gateway is configured.
+    /// The same Go fixture with a configured gateway, written the way a save
+    /// writes it: the file carries `[gateway]` and never `providers.tmax`.
     fn gateway_go_fixture() -> (tempfile::TempDir, Store, Config) {
         let (dir, store, mut config) = go_fixture();
         config.gateway = Some(config::Gateway {
@@ -3025,12 +3025,20 @@ mod tests {
             key_ref: "secret:fixture".into(),
             autostart: true,
         });
-        config::apply_gateway_provider(&mut config);
+        let mut desired = config.clone();
+        desired.providers.remove(config::GATEWAY_PROVIDER_ID);
         store
-            .write_raw("tmax.toml", toml::to_string(&config).unwrap().as_bytes())
+            .write_raw("tmax.toml", toml::to_string(&desired).unwrap().as_bytes())
             .unwrap();
-        inputs::reconcile(&store, &Config::empty(), &config, &[]).unwrap();
-        (dir, store, config)
+        let loaded = config::load(&store).unwrap();
+        assert!(
+            loaded
+                .config
+                .providers
+                .contains_key(config::GATEWAY_PROVIDER_ID)
+        );
+        inputs::reconcile(&store, &Config::empty(), &loaded.config, &[]).unwrap();
+        (dir, store, loaded.config)
     }
 
     #[test]

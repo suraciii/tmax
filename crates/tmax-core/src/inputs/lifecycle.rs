@@ -5,7 +5,7 @@ use crate::{
 };
 
 use super::{
-    lineage::{config_signature, invalidate_changed, make_view, retain, token},
+    lineage::{config_signature, invalidate_changed, make_view, retain, token, view_matches},
     scheduler::clear_store_schedule,
     store::{read_runtime, write_runtime},
 };
@@ -64,7 +64,7 @@ pub(crate) fn reconcile(
     let _lock = store.lock("routing")?;
     let mut runtime = read_runtime(store)?;
     let before = runtime.clone();
-    let previous = if config_signature(&runtime.saved.config) == config_signature(old) {
+    let previous = if view_matches(&runtime.saved.config, old) {
         runtime.saved.clone()
     } else {
         let prior = runtime.saved.clone();
@@ -87,12 +87,12 @@ pub fn activate(store: &Store, config: &Config, revision: &str) -> Result<()> {
     let _lock = store.lock("routing")?;
     let mut runtime = read_runtime(store)?;
     let before = runtime.clone();
-    let mut view = if config_signature(&runtime.saved.config) == config_signature(config) {
+    let mut view = if view_matches(&runtime.saved.config, config) {
         runtime.saved.clone()
     } else if let Some(view) = runtime
         .loaded
         .as_ref()
-        .filter(|v| config_signature(&v.config) == config_signature(config))
+        .filter(|v| view_matches(&v.config, config))
     {
         view.clone()
     } else {
@@ -131,7 +131,7 @@ pub(super) fn ensure_saved_view(store: &Store, captured: &Config) -> Result<()> 
         ));
     }
     let runtime = read_runtime(store)?;
-    if config_signature(&runtime.saved.config) != config_signature(captured) {
+    if !view_matches(&runtime.saved.config, captured) {
         reconcile(store, &runtime.saved.config, captured, &[])?;
     }
     Ok(())
