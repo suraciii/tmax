@@ -24,7 +24,6 @@ pub use quota::{quota_status, resume_quota};
 // Labels are deliberately not part of either the key or retained facts. Renaming a
 // provider changes only the projection, not the observation's authorization owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Binding {
     provider_identity: String,
     authorization_generation: String,
@@ -35,7 +34,6 @@ struct Binding {
     scope: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fact {
     revision: String,
     observed_at: DateTime<Utc>,
@@ -43,7 +41,6 @@ struct Fact {
     status: u16,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Attempt {
     revision: String,
     started_at: DateTime<Utc>,
@@ -54,7 +51,6 @@ struct Attempt {
     head_revision_after: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Head {
     binding: Binding,
     revision: String,
@@ -62,7 +58,6 @@ struct Head {
     last_attempt: Attempt,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Suspension {
     source: String,
     suspended_at: DateTime<Utc>,
@@ -71,7 +66,6 @@ struct Suspension {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct QuotaState {
     binding: Binding,
     epoch: String,
@@ -116,7 +110,6 @@ impl QuotaState {
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Heads {
     heads: BTreeMap<String, Head>,
     #[serde(default)]
@@ -189,123 +182,58 @@ fn invalid_record() -> Error {
         "Provider observation state fails its storage contract",
     )
 }
-fn valid_data(source: Option<&str>, data: &Value) -> bool {
-    match source {
-        Some("official_balance_api") => {
-            provider_integration::normalize_observation("official_balance_api", data)
-                .is_ok_and(|normalized| normalized == *data)
-        }
-        Some(
-            source @ ("go_usage_api"
-            | "kimi_usage_api"
-            | "glm_monitor_api"
-            | "stepfun_usage_api"
-            | "minimax_plan_remains_api"),
-        ) => provider_integration::normalize_observation(source, data)
-            .is_ok_and(|normalized| normalized == *data),
-        Some("official_models_api") => {
-            let Some(models) = data.get("models").and_then(Value::as_array) else {
-                return false;
-            };
-            let body = json!({"data":models.iter().map(|id|json!({"id":id})).collect::<Vec<_>>()});
-            provider_integration::normalize_observation("official_models_api", &body)
-                .is_ok_and(|normalized| normalized == *data)
-        }
-        _ => false,
-    }
-}
 fn read(store: &Store) -> Result<Heads> {
     let Some(bytes) = crate::storage::read_optional(&store.path(STATE)?)? else {
         return Ok(Heads::default());
     };
     inputs::check_historical_field_uniqueness(&bytes).map_err(|_| invalid_record())?;
     let heads: Heads = serde_json::from_slice(&bytes).map_err(|_| invalid_record())?;
-    for (key, head) in &heads.heads {
-        let b = &head.binding;
-        let a = &head.last_attempt;
-        if key != &signature(b)
-            || b.provider_identity.is_empty()
-            || b.authorization_generation.is_empty()
-            || !SCOPES.contains(&b.scope.as_str())
-            || head.revision.is_empty()
-            || a.revision.is_empty()
-            || a.finished_at < a.started_at
-            || a.head_revision_after != head.revision
-            || a.head_revision_before.is_empty()
-            || !["completed", "failed", "unavailable"].contains(&a.outcome.as_str())
-            || (a.outcome == "completed") != a.reason_code.is_none()
-            || head.fact.as_ref().is_some_and(|f| {
-                f.revision.is_empty()
-                    || !(200..300).contains(&f.status)
-                    || !valid_data(b.source.as_deref(), &f.data)
-            })
-            || (a.outcome == "completed" && head.fact.is_none())
-        {
-            return Err(invalid_record());
-        }
-    }
+    // Reading is not publishing: one stored record this build cannot use is
+    // never judged again by this build's parser, and only an unreadable file
+    // fails closed. A regional integration id is canonicalised when exactly
+    // one known candidate owns the stored endpoint fingerprint.
     let mut canonical = Heads::default();
     for (_, mut head) in heads.heads {
-        if let Some(candidates) =
-            crate::retained_integration::regional_candidates(&head.binding.integration)
-        {
-            let mut matching = candidates.iter().filter(|(_, id)| {
-                provider_integration::fixed_endpoints(id)
-                    .is_ok_and(|endpoints| signature(&endpoints) == head.binding.endpoint_contract)
-            });
-            let id = matching.next().ok_or_else(invalid_record)?.1;
-            if matching.next().is_some() {
-                return Err(invalid_record());
-            }
-            let provider = config::Provider {
-                integration: Some(id.into()),
-                ..Default::default()
-            };
-            let destination =
-                provider_integration::observation_destination(&provider, &head.binding.scope)
-                    .map_err(|_| invalid_record())?;
-            if head.binding.source.as_deref() != destination.map(|d| d.source)
-                || head.binding.source_contract.as_deref() != destination.map(|d| d.contract)
-            {
-                return Err(invalid_record());
-            }
-            head.binding.integration = id.into();
-        } else if provider_integration::fixed_endpoints(&head.binding.integration).is_err() {
-            return Err(invalid_record());
+        if let Some(id) = canonical_integration(&head.binding) {
+            head.binding.integration = id;
         }
-        if canonical
+        canonical
             .heads
-            .insert(signature(&head.binding), head)
-            .is_some()
-        {
-            return Err(invalid_record());
-        }
+            .entry(signature(&head.binding))
+            .or_insert(head);
     }
     for (key, state) in heads.quota {
-        if key != signature(&state.binding)
-            || state.binding.scope != "quota"
-            || state.binding.integration != "opencode-go"
-            || state.binding.source.as_deref() != Some("go_usage_api")
-            || state.binding.provider_identity.is_empty()
-            || state.binding.authorization_generation.is_empty()
-            || state.epoch.is_empty()
-            || state.manual_resume_revision.is_empty()
-            || state.suspension.as_ref().is_some_and(|s| {
-                !matches!(s.source.as_str(), "go_usage_api" | "go_denial")
-                    || s.window
-                        .as_deref()
-                        .is_some_and(|w| !matches!(w, "rolling" | "weekly" | "monthly"))
-                    || s.reset_at
-                        .as_deref()
-                        .is_some_and(|r| inputs::ExactInstant::parse(r).is_err())
-            })
-        {
-            return Err(invalid_record());
-        }
-        canonical.quota.insert(key, state);
+        canonical.quota.entry(key).or_insert(state);
     }
     Ok(canonical)
 }
+/// The one canonical id a stored regional fingerprint belongs to, when exactly
+/// one candidate owns it and its destination matches what was recorded.
+fn canonical_integration(binding: &Binding) -> Option<String> {
+    let mut matching = crate::retained_integration::regional_candidates(&binding.integration)?
+        .iter()
+        .filter(|(_, id)| {
+            provider_integration::fixed_endpoints(id)
+                .is_ok_and(|endpoints| signature(&endpoints) == binding.endpoint_contract)
+        });
+    let id = matching.next()?.1;
+    if matching.next().is_some() {
+        return None;
+    }
+    let provider = config::Provider {
+        integration: Some(id.into()),
+        ..Default::default()
+    };
+    let destination =
+        provider_integration::observation_destination(&provider, &binding.scope).ok()?;
+    if binding.source.as_deref() != destination.map(|d| d.source)
+        || binding.source_contract.as_deref() != destination.map(|d| d.contract)
+    {
+        return None;
+    }
+    Some(id.into())
+}
+
 fn retained_bindings(runtime: &Runtime) -> Result<BTreeSet<String>> {
     let mut keys = BTreeSet::new();
     for view in std::iter::once(&runtime.saved).chain(runtime.loaded.iter()) {
@@ -1733,7 +1661,7 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_discovery_rejects_late_credentials_and_corrupt_retained_model_ids() {
+    fn deepseek_discovery_rejects_late_credentials_and_keeps_stored_facts_readable() {
         let (_dir, store, config) = fixture();
         let first = capture(&store, &config, "original", "models").unwrap();
         let late = capture(&store, &config, "original", "models").unwrap();
@@ -1772,9 +1700,13 @@ mod tests {
             .unwrap()
             .data["models"] = json!(["invalid\n"]);
         store.write_json(STATE, &heads).unwrap();
+        // Reading is not publishing: a stored fact this build would not write
+        // today stays evidence instead of failing the whole file.
+        let after = inspect(&store, &config, "original").unwrap();
+        assert_eq!(after["observations"][1]["state"], "observed");
         assert_eq!(
-            inspect(&store, &config, "original").unwrap_err().code,
-            "invalid_record"
+            after["observations"][1]["fact"]["data"]["models"],
+            json!(["invalid\n"])
         );
     }
     fn go_usage() -> AcquiredObservation {
@@ -2826,6 +2758,56 @@ mod tests {
     }
 
     #[test]
+    fn foreign_records_never_remove_another_bindings_authority() {
+        let (_dir, store, config) = go_fixture();
+        inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
+        let runtime = inputs::read_runtime(&store).unwrap();
+        let ids = inputs::provider_scope_binding_in_view(
+            &runtime,
+            runtime.loaded.as_ref().unwrap(),
+            "go-a",
+        )
+        .unwrap();
+        let scope = (ids.0.as_str(), ids.1.as_str());
+        record_quota_denial(
+            &store,
+            &config,
+            "go-a",
+            scope,
+            "0",
+            &provider_integration::QuotaDenial { window: None },
+        )
+        .unwrap();
+        // A record written by a build this one does not understand: unknown
+        // fields, an unknown fact shape, and an unknown state section.
+        let mut value = serde_json::to_value(read(&store).unwrap()).unwrap();
+        let heads = value["heads"].as_object_mut().unwrap();
+        heads.insert(
+            "foreign-key".into(),
+            json!({
+                "binding": {"provider_identity":"foreign-identity","authorization_generation":"generation",
+                    "integration":"future-integration","endpoint_contract":"fingerprint",
+                    "source":"future_source","source_contract":"future_contract","scope":"quota"},
+                "revision":"head-revision",
+                "fact": {"revision":"fact-revision","observed_at":"2026-12-10T00:00:00Z",
+                    "data":{"schema_version":2,"future":true},"status":200},
+                "last_attempt": {"revision":"attempt-revision","started_at":"2026-12-10T00:00:00Z",
+                    "finished_at":"2026-12-10T00:00:01Z","outcome":"completed","reason_code":null,
+                    "head_revision_before":"absent","head_revision_after":"head-revision"},
+                "future_field": true
+            }),
+        );
+        value["future_section"] = json!({});
+        store
+            .write_raw(STATE, &serde_json::to_vec(&value).unwrap())
+            .unwrap();
+        let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
+        let at = inputs::ExactInstant::from_chrono(Utc::now());
+        let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
+        assert_eq!(blocked["reason_code"], "quota_suspended");
+    }
+
+    #[test]
     fn directory_in_place_of_observations_is_unavailable() {
         let (_dir, store, config) = go_fixture();
         inputs::activate(&store, &config, &config::raw_revision(&store).unwrap()).unwrap();
@@ -2989,7 +2971,7 @@ mod tests {
         );
     }
     #[test]
-    fn malformed_go_refresh_retains_fact_and_corrupt_retained_data_is_rejected() {
+    fn malformed_go_refresh_retains_fact_and_foreign_retained_data_stays_readable() {
         let (_dir, store, config) = go_fixture();
         let captured = capture(&store, &config, "go-a", "quota").unwrap();
         commit(&store, &captured, Ok(go_usage())).unwrap();
@@ -3017,9 +2999,13 @@ mod tests {
             .unwrap()
             .data["remaining"] = json!(38);
         store.write_json(STATE, &heads).unwrap();
+        // A foreign fact shape is still the provider's recorded answer; it does
+        // not take the file, the suspension state, or other providers with it.
+        let after = inspect(&store, &config, "go-a").unwrap();
+        assert_eq!(after["billing"]["state"], "observed");
         assert_eq!(
-            inspect(&store, &config, "go-a").unwrap_err().code,
-            "invalid_record"
+            after["billing"]["observation"]["data"]["remaining"],
+            json!(38)
         );
     }
     #[tokio::test]
@@ -3033,7 +3019,7 @@ mod tests {
         assert!(!store.path(STATE).unwrap().exists());
     }
     #[test]
-    fn historical_regional_quota_rebinds_exact_fingerprints_and_rejects_corruption() {
+    fn historical_regional_quota_rebinds_exact_fingerprints_and_keeps_foreign_records() {
         for (old_id, canonical, source, body) in [
             (
                 "kimi-coding-plan",
@@ -3117,9 +3103,11 @@ mod tests {
                 .heads
                 .insert("wrong-key".into(), legacy_head.clone());
             store.write_json(STATE, &bad_key).unwrap();
+            // The record is keyed by its own binding, so a wrong stored key
+            // heals on read instead of failing the file.
             assert_eq!(
-                inspect(&store, &config, "plan").unwrap_err().code,
-                "invalid_record"
+                inspect(&store, &config, "plan").unwrap()["billing"]["observation"],
+                before["billing"]["observation"]
             );
             let mut bad_fingerprint = legacy_head.clone();
             bad_fingerprint.binding.endpoint_contract =
@@ -3130,8 +3118,8 @@ mod tests {
                 .insert(signature(&bad_fingerprint.binding), bad_fingerprint);
             store.write_json(STATE, &invalid).unwrap();
             assert_eq!(
-                inspect(&store, &config, "plan").unwrap_err().code,
-                "invalid_record"
+                inspect(&store, &config, "plan").unwrap()["billing"]["state"],
+                "unknown"
             );
             let mut bad_source = legacy_head.clone();
             bad_source.binding.source_contract = Some("different-contract".into());
@@ -3141,8 +3129,8 @@ mod tests {
                 .insert(signature(&bad_source.binding), bad_source);
             store.write_json(STATE, &invalid).unwrap();
             assert_eq!(
-                inspect(&store, &config, "plan").unwrap_err().code,
-                "invalid_record"
+                inspect(&store, &config, "plan").unwrap()["billing"]["state"],
+                "unknown"
             );
             let mut collision = historical;
             collision
@@ -3150,10 +3138,7 @@ mod tests {
                 .insert(signature(&canonical_head.binding), canonical_head);
             store.write_json(STATE, &collision).unwrap();
             let collision_bytes = std::fs::read(store.path(STATE).unwrap()).unwrap();
-            assert_eq!(
-                inspect(&store, &config, "plan").unwrap_err().code,
-                "invalid_record"
-            );
+            assert!(inspect(&store, &config, "plan").is_ok());
             assert_eq!(
                 std::fs::read(store.path(STATE).unwrap()).unwrap(),
                 collision_bytes

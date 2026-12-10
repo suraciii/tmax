@@ -690,7 +690,13 @@ not acquire quota semantics.
 | Suspended; explicit `provider quota-resume` | Clear the suspension and supersede evidence captured before the resume |
 | Manually resumed; new qualified denial or new blocking quota observation | Suspend again |
 | Any state; authorization or destination changes | Prior suspension does not apply to the replacement binding |
-| Suspension state unreadable or invalid | Exclude affected Go routing with `quota_state_unavailable`; do not infer recovery or overwrite the state |
+| Suspension state unreadable | Exclude affected Go routing with `quota_state_unavailable`; do not infer recovery or overwrite the state |
+
+Stored observation records are evidence, not a schema contract. Reading never
+re-runs the current parser over a stored fact or refusal: a record this build
+cannot interpret keeps the shape it was written with, matches no live binding,
+and never fails the file. Only a state file that cannot be read at all fails
+closed under the row above.
 
 The running daemon checks suspended, enabled providers through their qualified
 non-inference quota API at most once per provider per 60 seconds. This recovery
