@@ -307,11 +307,12 @@ plan entitlement or account identity. Unknown quota stays unknown, a failed
 refresh retains the last dated fact instead of clearing it, and retrieval time
 is not a provider measurement time. A provider-reported plan denial, such as
 `allowed=false` with `reason=quota_exceeded`, is still a successful observation:
-the card shows the provider's counters and raw reason and labels the denial,
-rather than reporting a failed refresh or inferring a reset. A denial is the
-provider's definite answer, so surfaces label it as one; "unknown" and
-"unavailable" stay reserved for reads that produced no answer. Each integration
-keeps its own boundary in
+the refresh completes, the retained observation keeps the provider's raw answer
+(`allowed` plus any `reason`), and the card shows the reported counters
+unchanged: a reported zero remaining already reads as a used-up allowance, so
+no separate caption repeats it. A denial is the provider's definite answer, so
+it is never a failed refresh, an unknown state, or an inferred reset. Each
+integration keeps its own boundary in
 its contract: [Kimi](../specs/integrations/kimi-coding-plan/spec.md#membership-quota-and-renewal),
 [GLM](../specs/integrations/glm-coding-plan/spec.md#allowance-and-monitor-evidence),
 [StepFun](../specs/integrations/stepfun-token-plan/spec.md#credit-and-quota-evidence),

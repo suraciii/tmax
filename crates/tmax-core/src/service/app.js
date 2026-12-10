@@ -129,10 +129,6 @@ function quotaSection(data,id,mode='detail') {
   const planLine=plan && (plan.name || plan.level || plan.expires_at_ms!=null)
     ? `<p class="quota-plan">${plan.name?`接口报告的计划：<strong>${escapeHtml(plan.name)}</strong>`:''}${plan.level?`${plan.name?' · ':''}接口报告等级：<strong>${escapeHtml(plan.level)}</strong>`:''}${plan.expires_at_ms!=null?`${plan.name||plan.level?' · ':''}计划到期（若按毫秒）：${escapeHtml(quotaTime(plan.expires_at_ms))}`:''}</p>`
     : '';
-  const access=display?.access;
-  const accessLine=access?.state==='denied'
-    ? `<p class="quota-denial">供应商报告额度被拒绝${access.reason?` · 原因 <code>${escapeHtml(access.reason)}</code>`:''}</p>`
-    : '';
   const table=rows.length
     ? `<div class="quota-table">${rows.map(quotaRow).join('')}</div>`
     : `<p class="muted">${quotaSupported(billing)?(observation?.state==='observed'?'接口已返回额度记录，但当前来源没有可展示的订阅窗口。':'尚无额度观测。查询后显示接口返回的窗口、数值与重置信息。'):'没有可展示的额度窗口。'}</p>`;
@@ -141,7 +137,7 @@ function quotaSection(data,id,mode='detail') {
   const actions=mode==='query'
     ? (supported?`<div class="actions"><button type="button" class="btn primary" id="quota-run">${icon('refresh')}查询上游额度</button></div>`:'')
     : `<div class="actions">${supported?button('查询额度','provider-quota',id,'small','refresh'):''}${button('登记额度输入','provider-input',id,'small')}</div>`;
-  return `<h3 class="subheading">额度</h3>${notice('额度未知不代表额度为零；只显示已获取的信息，不自动请求上游。')}<p class="quota-status">${escapeHtml(quotaStatus(observation))}${sourceName?` · 来源 ${escapeHtml(sourceName)}`:''}</p>${planLine}${accessLine}${table}${notes.length?`<ul class="quota-notes">${notes.map(note=>`<li>${escapeHtml(note)}</li>`).join('')}</ul>`:''}<p class="quota-hint">${rows.length?'时间均为本机时区；重置为供应商报告值，不代表已经完成。':''}</p>${billing?.dashboard?`<p class="quota-dashboard"><a href="${escapeHtml(billing.dashboard)}" target="_blank" rel="noreferrer">在供应商控制台核对</a></p>`:''}${actions}`;
+  return `<h3 class="subheading">额度</h3>${notice('额度未知不代表额度为零；只显示已获取的信息，不自动请求上游。')}<p class="quota-status">${escapeHtml(quotaStatus(observation))}${sourceName?` · 来源 ${escapeHtml(sourceName)}`:''}</p>${planLine}${table}${notes.length?`<ul class="quota-notes">${notes.map(note=>`<li>${escapeHtml(note)}</li>`).join('')}</ul>`:''}<p class="quota-hint">${rows.length?'时间均为本机时区；重置为供应商报告值，不代表已经完成。':''}</p>${billing?.dashboard?`<p class="quota-dashboard"><a href="${escapeHtml(billing.dashboard)}" target="_blank" rel="noreferrer">在供应商控制台核对</a></p>`:''}${actions}`;
 }
 
 const state = {area:'overview', catalog:[], config:null, providers:[], models:[], agents:[], runtime:null, integrations:[], errors:[], revision:null, loaded:false, generation:0, modelKind:'concrete', query:'', busy:false, dialogGeneration:0, usagePeriod:'today', usageBreakdown:'provider', usage:null, usageError:null, usageRequest:0, usageBreakdownRequest:0, usageInsightsRequest:0};

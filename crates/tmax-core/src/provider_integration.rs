@@ -557,18 +557,7 @@ pub(crate) fn quota_display(source: &str, data: &Value) -> Option<Value> {
         ),
         _ => return None,
     };
-    let access = match source {
-        "stepfun_usage_api" => stepfun_display_access(data),
-        _ => Value::Null,
-    };
-    let mut display = serde_json::Map::new();
-    display.insert("plan".into(), plan);
-    display.insert("rows".into(), json!(rows));
-    display.insert("notes".into(), json!(notes));
-    if !access.is_null() {
-        display.insert("access".into(), access);
-    }
-    Some(Value::Object(display))
+    Some(json!({"plan":plan,"rows":rows,"notes":notes}))
 }
 
 /// Surface-neutral display projection of one normalized official balance fact:
@@ -781,20 +770,6 @@ fn stepfun_display_plan(data: &Value) -> Value {
         out.insert("expires_at_ms".into(), expires.clone());
     }
     Value::Object(out)
-}
-/// The provider's own allowance answer, kept apart from the counters: a denied
-/// read still reports why access is refused, and that reason is an unqualified
-/// provider value, not a tmax interpretation.
-fn stepfun_display_access(data: &Value) -> Value {
-    if data["quota"]["allowed"].as_bool() == Some(false) {
-        let mut out = serde_json::Map::new();
-        out.insert("state".into(), json!("denied"));
-        if let Some(reason) = data["quota"]["reason"].as_str() {
-            out.insert("reason".into(), json!(reason));
-        }
-        return Value::Object(out);
-    }
-    json!({"state":"allowed"})
 }
 fn stepfun_display_rows(data: &Value) -> Vec<Value> {
     data["quota"]["credit_buckets"]
@@ -2408,7 +2383,6 @@ mod tests {
         assert_eq!(rows[0]["expiry"]["raw"], json!(1804143379000_u64));
         assert_eq!(display["plan"]["name"], "Token-Pro");
         assert_eq!(display["plan"]["expires_at_ms"], json!(1804143379000_u64));
-        assert_eq!(display["access"], json!({"state":"allowed"}));
 
         let denied = normalize_observation(
             "stepfun_usage_api",
@@ -2422,18 +2396,9 @@ mod tests {
         .unwrap();
         let display = quota_display("stepfun_usage_api", &denied).unwrap();
         assert_eq!(
-            display["access"],
-            json!({"state":"denied","reason":"quota_exceeded"})
-        );
-        assert_eq!(
             display["rows"][0]["counters"],
             json!({"remaining":"0","total":"20000000000"})
         );
-        // A denial the provider did not explain carries no invented reason.
-        let mut unnamed = denied.clone();
-        unnamed["quota"].as_object_mut().unwrap().remove("reason");
-        let display = quota_display("stepfun_usage_api", &unnamed).unwrap();
-        assert_eq!(display["access"], json!({"state":"denied"}));
 
         // Balance and discovery sources are not subscription quota reports.
         assert!(quota_display("official_balance_api", &json!({})).is_none());

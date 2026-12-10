@@ -111,7 +111,6 @@ window.__ModuleLoader__.load({
       unitMinute: 'min',
       unitHour: 'h',
       quotaUnreadable: 'quota format not understood',
-      quotaDenied: 'provider reports quota denied',
       noteCountersUnitUnqualified: 'counter units unqualified',
       noteUsageMayOverlap: 'usage and limits may overlap',
       noteStatusEnumsUnqualified: 'status enums unqualified',
@@ -365,7 +364,6 @@ window.__ModuleLoader__.load({
       unitMinute: '分钟',
       unitHour: '小时',
       quotaUnreadable: '额度格式无法解析',
-      quotaDenied: '供应商报告额度被拒绝',
       noteCountersUnitUnqualified: '计数单位未定级',
       noteUsageMayOverlap: '用量与额度可能重叠',
       noteStatusEnumsUnqualified: '状态枚举未定级',
@@ -2497,15 +2495,6 @@ window.__ModuleLoader__.load({
     function accountCard({ provider, readings }, index, t, handlers) {
       const name = boundedText(
         typeof provider?.id === 'string' && provider.id !== '' ? provider.id : t('unknown'), 120)
-      // The provider's own denial is not one of the measured windows; it is the
-      // reason there may be none, so it sits beside them word for word.
-      const access = provider?.billing?.access
-      const denied = access !== null && typeof access === 'object' && access.state === 'denied'
-        ? h('p', { className: 'tmx-note', key: 'quotaDenied' },
-          // The reason is validated single-line text from the host; it is
-          // rendered word for word, not re-bounded into different whitespace.
-          `${t('quotaDenied')}${typeof access.reason === 'string' && access.reason !== '' ? ` · ${access.reason}` : ''}`)
-        : null
       // A tag exists only for a state a person can act on or must know about.
       const tags = [
         provider?.enabled === false ? h('span', { className: 'tmx-tag', key: 'disabled' }, t('providerDisabled')) : null,
@@ -2532,7 +2521,6 @@ window.__ModuleLoader__.load({
         h('div', { className: 'tmx-accountHead', key: 'head' },
           [h('span', { className: 'tmx-accountName', key: 'name' }, name), ...tags]),
         h('ul', { className: 'tmx-windows', key: 'windows' }, readings.map((item, windowIndex) => quotaRow(item, windowIndex, t))),
-        denied,
         actions.length === 0 ? null : h('div', { className: 'tmx-accountActions', key: 'actions' }, actions),
       ])
     }

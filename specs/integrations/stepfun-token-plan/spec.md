@@ -135,7 +135,7 @@ No provider-source quota rule input is qualified under
 | Missing, revoked, or incorrectly selected key | Identify the effective key source/native scope. Require explicit same-product correction or replacement; no login-token import or ambient credential fallback. |
 | Incorrect plan path, duplicate `/v1`, or undeclared method/query | Reject before dispatch where locally detectable. Show the exact selected protocol/base and allowed operation. Unknown, duplicate, or conflicting query selectors remain rejected. |
 | Missing subscription, denied `step-5-preview`, unsupported client/feature, or provider restriction | Preserve the actual upstream distinction when available. Require plan/model permission or a supported client/configuration; do not infer a revoked key, substitute a model, or impersonate another client. |
-| Provider-reported plan denial (`allowed=false`) | Publish the observed counters and raw reason; the refresh completes and inspection labels the denial with its raw reason beside those counters. Do not infer exhaustion, a reset, or a routing veto; recovery remains user-controlled in the platform. |
+| Provider-reported plan denial (`allowed=false`) | Publish the observed counters and keep the raw `allowed`/`reason` in the retained observation; the refresh completes and the quota card shows those counters unchanged, with no separate caption repeating the denial. Do not infer a reset, a revoked subscription, or a routing veto; recovery remains user-controlled in the platform. |
 | Provider-reported exhaustion, concurrency limit, or transient capacity/network failure | Report the actual scope and available evidence. Do not invent a reset, try another key, replay silently, or change to PAYG. User-controlled recovery remains in the platform. |
 | Quota acquisition unavailable or failed | Keep quota unknown or dated under its qualified source. Keep otherwise qualified inference independent from that information gap. |
 | Native scope cannot isolate the selected authorization | Show the shared scope and affected targets. Block the incompatible selection rather than promise per-project account isolation. |
@@ -157,8 +157,10 @@ No provider-source quota rule input is qualified under
   refresh. It is not a rule input, its failure degrades to dated or unknown, and
   empty windows never report zero remaining.
 - A known denial publishes one dated display observation with the provider's
-  counters and raw reason, and surfaces label it as the provider's answer rather
-  than a failed read.
+  counters; the retained observation keeps the provider's raw `allowed` and
+  `reason`, while the card adds no caption of its own. The reported counters
+  alone state the measured share, and a denial is never rendered as a failed
+  read or an unknown state.
 
 ## Evidence and implementation boundary
 
