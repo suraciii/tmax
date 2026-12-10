@@ -107,9 +107,27 @@ fn acknowledge(store: &Store, heads: &Heads) {
 }
 
 pub(super) fn write_heads(store: &Store, heads: &Heads) -> Result<()> {
-    store.write_json(STATE, heads)?;
+    persist(store, heads)?;
     acknowledge(store, heads);
     Ok(())
+}
+
+/// The one way stored heads reach the disk: a row this build cannot attribute
+/// is written back byte for byte, and a trusted row for the same key wins.
+fn persist(store: &Store, heads: &Heads) -> Result<()> {
+    let mut value = serde_json::to_value(heads)
+        .map_err(|_| Error::new("storage_unavailable", "Unable to encode stored metadata"))?;
+    if !heads.preserved_quota.is_empty() {
+        let quota = value["quota"]
+            .as_object_mut()
+            .expect("serialized quota map");
+        for (key, row) in &heads.preserved_quota {
+            quota.entry(key.clone()).or_insert_with(|| row.clone());
+        }
+    }
+    let bytes = serde_json::to_vec(&value)
+        .map_err(|_| Error::new("storage_unavailable", "Unable to encode stored metadata"))?;
+    store.write_raw(STATE, &bytes)
 }
 
 pub(super) fn prune_pending(store: &Store, runtime: &Runtime) -> Result<()> {
@@ -217,15 +235,7 @@ pub(crate) fn record_quota_denial(
     epoch: &str,
     denial: &provider_integration::QuotaDenial,
 ) -> Result<()> {
-    record_quota_denial_with_writer(
-        store,
-        config,
-        provider,
-        scope,
-        epoch,
-        denial,
-        |store, heads| store.write_json(STATE, heads),
-    )
+    record_quota_denial_with_writer(store, config, provider, scope, epoch, denial, persist)
 }
 
 pub(super) fn record_quota_denial_with_writer(

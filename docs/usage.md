@@ -311,7 +311,14 @@ the refresh completes, the retained observation keeps the provider's raw answer
 (`allowed` plus any `reason`), and the card shows the reported counters
 unchanged: a reported zero remaining already reads as a used-up allowance, so
 no separate caption repeats it. A denial is the provider's definite answer, so
-it is never a failed refresh, an unknown state, or an inferred reset. Each
+it is never a failed refresh, an unknown state, or an inferred reset. Stored
+observations are read as evidence: fact data written by another build keeps its
+shape instead of being rejected by the current parser, so one record can never
+fail the whole store or the routing of other providers. A record whose own
+identity this build cannot reproduce — a key that does not belong to its
+binding, or a binding field it does not know — is not evidence about any live
+provider, and a suspension record in that state leaves its binding unavailable
+instead of suspending or resuming it. Each
 integration keeps its own boundary in
 its contract: [Kimi](../specs/integrations/kimi-coding-plan/spec.md#membership-quota-and-renewal),
 [GLM](../specs/integrations/glm-coding-plan/spec.md#allowance-and-monitor-evidence),
