@@ -1289,9 +1289,14 @@ fn normalize_stepfun_usage(body: &Value) -> Result<Value> {
         out.insert("total".into(), json!(total));
         out.insert("remaining".into(), json!(remaining));
         for field in ["resets_at_ms", "expires_at_ms"] {
-            if let Some(value) = bucket.get(field) {
-                out.insert(field.into(), json!(value.as_u64().ok_or_else(invalid)?));
-            }
+            // A provider-null timestamp is absent evidence, not a zero
+            // instant; a non-null value must still be an unsigned epoch.
+            match bucket.get(field) {
+                None | Some(Value::Null) => {}
+                Some(value) => {
+                    out.insert(field.into(), json!(value.as_u64().ok_or_else(invalid)?));
+                }
+            };
         }
         credit_buckets.push(Value::Object(out));
     }
@@ -2437,6 +2442,26 @@ mod tests {
         assert_eq!(rows[0]["expiry"]["raw"], json!(1804143379000_u64));
         assert_eq!(display["plan"]["name"], "Token-Pro");
         assert_eq!(display["plan"]["expires_at_ms"], json!(1804143379000_u64));
+        // A provider-null timestamp is absence: no reset or expiry is shown.
+        let null_reset = normalize_observation(
+            "stepfun_usage_api",
+            &json!({"schema_version":1,"scope":"personal_account","observed_at_ms":1793945261957_u64,
+                "plan":{"state":"known","family":"token","name":"Token-Pro"},
+                "quota":{"state":"known","allowed":false,"reason":"quota_exceeded","windows":[],
+                    "credit_buckets":[{"type":"subscription","total":"20000000000","remaining":"0",
+                        "resets_at_ms":null,"expires_at_ms":null}]}}),
+        )
+        .unwrap();
+        let rows = quota_display("stepfun_usage_api", &null_reset).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            rows[0]["counters"],
+            json!({"remaining":"0","total":"20000000000"})
+        );
+        assert_eq!(rows[0]["reset"]["kind"], "absent");
+        assert!(rows[0].get("expiry").is_none());
 
         let denied = normalize_observation(
             "stepfun_usage_api",
@@ -2728,6 +2753,20 @@ mod tests {
         let text = normalized.to_string();
         assert!(!text.contains("acct-must-not-retain"));
         assert!(!text.contains("sub-must-not-retain"));
+        // The provider may report a null timestamp for a bucket whose counters
+        // are present: that is absent evidence, not a schema change.
+        let mut null_times = stepfun_usage_body();
+        null_times["quota"]["credit_buckets"][0]["resets_at_ms"] = Value::Null;
+        null_times["quota"]["credit_buckets"][0]["expires_at_ms"] = Value::Null;
+        let normalized = normalize_observation("stepfun_usage_api", &null_times).unwrap();
+        let bucket = &normalized["quota"]["credit_buckets"][0];
+        assert!(bucket.get("resets_at_ms").is_none());
+        assert!(bucket.get("expires_at_ms").is_none());
+        assert_eq!(bucket["remaining"], json!("7771085440"));
+        assert_eq!(
+            normalize_observation("stepfun_usage_api", &normalized).unwrap(),
+            normalized
+        );
         assert_eq!(
             normalize_observation("stepfun_usage_api", &normalized).unwrap(),
             normalized
@@ -2750,6 +2789,10 @@ mod tests {
         let mut exponent = stepfun_usage_body();
         exponent["quota"]["credit_buckets"][0]["total"] = json!("8e9");
         format_errors.push(exponent);
+        // A non-null timestamp must still be an unsigned epoch.
+        let mut reset_type = stepfun_usage_body();
+        reset_type["quota"]["credit_buckets"][0]["resets_at_ms"] = json!("tomorrow");
+        format_errors.push(reset_type);
         // An allowed read that also names a denial reason contradicts itself,
         // even when the reason carries no words.
         let mut rejected_state = stepfun_usage_body();
