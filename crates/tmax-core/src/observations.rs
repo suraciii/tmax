@@ -2897,15 +2897,33 @@ mod tests {
         let at = inputs::ExactInstant::from_chrono(Utc::now());
         let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
         assert_eq!(blocked["reason_code"], "quota_state_unavailable");
-        // An unrelated provider publishing a fact rewrites the file; the
-        // ambiguous row must survive byte for byte and stay unavailable.
+        // Another provider's fact and its own denial both rewrite the file;
+        // the ambiguous row must survive byte for byte and stay unavailable
+        // while the provider that reported the denial is suspended.
         let captured = capture(&store, &config, "go-b", "quota").unwrap();
         commit(&store, &captured, Ok(go_usage())).unwrap();
+        let receives = inputs::Snapshot::capture_loaded(&store, &config, None);
+        let ids_b = receives.provider_scope_binding("go-b").unwrap();
+        record_quota_denial(
+            &store,
+            &config,
+            "go-b",
+            (&ids_b.0, &ids_b.1),
+            "0",
+            &provider_integration::QuotaDenial { window: None },
+        )
+        .unwrap();
         let stored = read(&store).unwrap();
         assert_eq!(stored.preserved_quota.len(), 1);
         let snapshot = inputs::Snapshot::capture_loaded(&store, &config, None);
-        let blocked = quota_suspension_for_binding(&snapshot, &config, "go-a", &at, scope).unwrap();
+        let now = inputs::ExactInstant::from_chrono(Utc::now());
+        let blocked =
+            quota_suspension_for_binding(&snapshot, &config, "go-a", &now, scope).unwrap();
         assert_eq!(blocked["reason_code"], "quota_state_unavailable");
+        let suspended =
+            quota_suspension_for_binding(&snapshot, &config, "go-b", &now, (&ids_b.0, &ids_b.1))
+                .unwrap();
+        assert_eq!(suspended["reason_code"], "quota_suspended");
     }
 
     #[test]
