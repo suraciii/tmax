@@ -305,15 +305,15 @@ percents, and reset values with their unit or encoding left unqualified; they
 never create priority-rule inputs, and one successful HTTP read does not prove
 plan entitlement or account identity. Unknown quota stays unknown, a failed
 refresh retains the last dated fact instead of clearing it, and retrieval time
-is not a provider measurement time. A provider-reported plan denial, such as
-`allowed=false` with `reason=quota_exceeded`, is still a successful observation:
-the refresh completes, the retained observation keeps the provider's raw answer
-(`allowed` plus any `reason`), and the card shows the reported counters
-unchanged: a reported zero remaining already reads as a used-up allowance, so
-no separate caption repeats it. A denial is the provider's definite answer, so
-it is never a failed refresh, an unknown state, or an inferred reset. A
-provider-null reset or expiry is absence: the counters stay, and no instant is
-shown or invented. Stored
+is not a provider measurement time. A provider-null reset or expiry is absence:
+the counters stay, and no instant is shown or invented. A reported plan denial,
+such as `allowed=false` with `reason=quota_exceeded`, is still a successful
+observation: the refresh completes, the retained observation keeps the
+provider's raw answer (`allowed` plus any `reason`), and the card shows the
+reported counters unchanged: a reported zero remaining already reads as a
+used-up allowance, so no separate caption repeats it. A denial is the
+provider's definite answer, so it is never a failed refresh, an unknown state,
+or an inferred reset. Stored
 observations are read as evidence: fact data written by another build keeps its
 shape instead of being rejected by the current parser, so one record can never
 fail the whole store or the routing of other providers. A record whose own

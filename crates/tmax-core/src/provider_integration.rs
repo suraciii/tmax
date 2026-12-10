@@ -2767,10 +2767,13 @@ mod tests {
             normalize_observation("stepfun_usage_api", &normalized).unwrap(),
             normalized
         );
-        assert_eq!(
-            normalize_observation("stepfun_usage_api", &normalized).unwrap(),
-            normalized
-        );
+        // A mixed bucket keeps the timestamp the provider did report.
+        let mut mixed = stepfun_usage_body();
+        mixed["quota"]["credit_buckets"][0]["resets_at_ms"] = Value::Null;
+        let normalized = normalize_observation("stepfun_usage_api", &mixed).unwrap();
+        let bucket = &normalized["quota"]["credit_buckets"][0];
+        assert!(bucket.get("resets_at_ms").is_none());
+        assert_eq!(bucket["expires_at_ms"], json!(1798664379000u64));
         let mut unknown_state = stepfun_usage_body();
         unknown_state["quota"]["state"] = json!("unknown");
         assert_eq!(
@@ -2793,6 +2796,9 @@ mod tests {
         let mut reset_type = stepfun_usage_body();
         reset_type["quota"]["credit_buckets"][0]["resets_at_ms"] = json!("tomorrow");
         format_errors.push(reset_type);
+        let mut expiry_type = stepfun_usage_body();
+        expiry_type["quota"]["credit_buckets"][0]["expires_at_ms"] = json!(-1);
+        format_errors.push(expiry_type);
         // An allowed read that also names a denial reason contradicts itself,
         // even when the reason carries no words.
         let mut rejected_state = stepfun_usage_body();
