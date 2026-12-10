@@ -22,8 +22,9 @@ _Avoid_: Local provider ID, credential, model developer
 
 **Provider integration**:
 A supported definition of upstream protocols, authentication methods, endpoint
-rules, and operations. A known-service definition identifies one access product
-and fixed destinations, including its regional choice, not a user account.
+rules, operations, and any eligible protocol-conversion pairs. A known-service
+definition identifies one access product and fixed destinations, including its
+regional choice, not a user account.
 _Avoid_: Integration as a standalone name, provider instance, subscription, catalog provider, Agent integration
 
 **Account identity**:
@@ -322,8 +323,40 @@ the selected upstream provider. It can serve clients without managing their
 actual configuration.
 _Avoid_: Proxy, model proxy, agent operating mode, permission-management service
 
+**Protocol conversion**:
+An explicit provider-scoped declaration that the local gateway serves one native
+protocol by converting each request and response to a different native protocol
+endpoint that the same provider publishes. It is gateway-only, single-step,
+pair-specific, and never inferred. It does not add an upstream operation,
+endpoint, model capability, or entitlement.
+_Avoid_: Protocol translation layer, universal message format, adapter, proxy, fallback
+
+**Conversion pair**:
+The ordered request-to-upstream protocol pair of one protocol conversion, such as
+`responses → messages`. It identifies one finite wire-mapping contract, not a
+protocol family or an inferred equivalence.
+_Avoid_: Protocol mapping, translation direction, normalization
+
+**Request protocol**:
+The native protocol of an incoming gateway request, selected by the caller. It
+determines route publication, binding identity, and the caller-facing response
+shape; it is not necessarily the upstream protocol.
+_Avoid_: Client protocol, input protocol, downstream protocol
+
+**Served protocol**:
+A native protocol a provider makes available to gateway callers, either through
+a native endpoint or through a declared protocol conversion. Direct native
+entries use only native endpoints.
+_Avoid_: Supported protocol, capability, published protocol
+
+**Upstream protocol**:
+The native protocol of the resolved provider endpoint that actually receives a
+gateway request. It equals the request protocol unless a protocol conversion
+applies.
+_Avoid_: Client protocol, translated protocol, destination protocol
+
 **Model alias**:
-One route name that declares one or more native protocols and one ordered list of
+One route name that declares one or more protocols and one ordered list of
 explicit references to existing models, so callers get one shared gateway request
 ID per protocol. It does not create a model, establish identical weights, or
 define an independently managed account pool.

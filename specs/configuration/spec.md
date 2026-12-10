@@ -267,6 +267,7 @@ Supported provider fields:
 | `integration` | Optional supported tmax Provider integration ID; required when no qualified mapping exists for `metadata` |
 | `enabled` | Boolean, default true; false blocks new managed use |
 | `endpoints` | Optional table from protocol name to exact absolute base-URL string; selection and completeness rules are below |
+| `conversions` | Optional table from request protocol to native target protocol; gateway-only and pair-specific. Omission means no conversion. See [Provider protocol conversions](#provider-protocol-conversions). |
 | `overrides` | Provider metadata differences: optional string fields `name` and `doc`; never endpoint authority |
 | `auth` | Optional authentication table described below; omission means authentication not configured |
 | `subscription` | Optional user-maintained subscription information |
@@ -328,6 +329,36 @@ These fields select bases; they do not add protocol support or regional failover
 Endpoint edits follow the normal whole-snapshot save and activation boundaries.
 They affect future work without repointing in-flight requests or proving that an
 existing conversation can continue at a changed destination.
+
+### Provider protocol conversions
+
+`[providers.<id>.conversions]` declares one gateway-facing request protocol to
+one native target protocol under the
+[protocol-conversion contract](../protocol-conversion/spec.md#declaration-and-validation).
+Keys and values use only `chat-completions`, `responses`, and `messages`. The
+target must have a native endpoint for the same Provider; the request protocol
+must not have one; the pair must be supported; and the selected integration must
+be [eligible](../integrations/spec.md#protocol-conversion-eligibility). Chains,
+self-conversions, and duplicate declarations are invalid.
+
+```toml
+[providers.stepfun.conversions]
+responses = "messages"
+```
+
+The table is a transport declaration for the local gateway, not an upstream
+endpoint, operation, model capability, or entitlement. It is ignored by direct
+native entries and cannot make a direct selection valid. An omitted table means
+no conversion; it is not inherited from another Provider or catalog entry.
+Removing or retargeting a declaration is a destination change under the existing
+continuity and impact rules.
+
+The field is additive to the current configuration format: an absent table has
+no effect, and no migration step is required. The format version does not change
+because existing documents keep their meaning. An older build that does not know
+the field rejects the document as an unknown field; downgrade to such a build is
+not supported. The current build accepts all existing version-2 documents
+because the table is optional.
 
 ### Authentication
 
@@ -541,7 +572,7 @@ referenced elsewhere by the exact `provider-id/model-id` name. It supports:
 | `enabled` | Boolean, default true for an explicitly declared model |
 | `priority` | Signed TOML integer, default zero |
 | `overrides` | Model metadata differences, not inference request parameters |
-| `effort_map` | Optional protocol dictionary: `chat-completions` or `responses` -> caller-facing input effort -> upstream effort string; omission or empty dictionaries means identity behavior. See [Model effort maps](#model-effort-maps). |
+| `effort_map` | Optional request-protocol dictionary: `chat-completions` or `responses` -> caller-facing input effort -> upstream effort string; omission or empty dictionaries means identity behavior. A declared conversion keys on the request protocol and writes the pair-defined upstream control. See [Model effort maps](#model-effort-maps). |
 | `timezone` | IANA zone, required when `schedule` is nonempty or any signal rule has `time_window` |
 | `schedule` | Array of time-rule tables |
 | `priority_rules` | Optional ordered array of named signal-rule tables; omission means empty |
@@ -551,7 +582,10 @@ Supported model override fields are strings `name`, `description`, `family`,
 `tool_call`, `structured_output`, `temperature`, and `open_weights`; and these
 structured fields:
 
-- `limit`: nonnegative integer `context`, `input`, and `output` fields.
+- `limit`: nonnegative integer `context`, `input`, and `output` fields. The
+  output field is capacity; a declared
+  [conversion pair](../protocol-conversion/spec.md) may use it as the target's
+  required output limit when the caller omits one, and records that substitution.
 - `modalities`: `input` and `output` arrays of modality-name strings.
 - `cost`: nonnegative finite numeric `input`, `output`, `reasoning`, `cache_read`,
   `cache_write`, and `cache_storage` fields, retaining the catalog's field units.
@@ -571,8 +605,11 @@ still constrain what can be advertised or executed.
 
 `[providers.<id>.models."<upstream-id>".effort_map.<protocol>]` is an explicit
 single-step dictionary from caller-facing effort names to actual upstream effort
-values. Only `chat-completions` and `responses` are supported; the model must
-support the chosen protocol. Messages mappings are rejected. Both input names
+values. The protocol key is the request protocol. Only `chat-completions` and
+`responses` are supported; the model must support the chosen protocol. Messages
+mappings are rejected. A request served by a [protocol conversion](../protocol-conversion/spec.md)
+still keys on its request protocol; the pair contract names the upstream control
+that receives the resolved value. Both input names
 and target values must be nonempty strings without whitespace or control
 characters. Multiple inputs may name the same target; targets are not recursively
 resolved through the dictionary.
@@ -675,8 +712,8 @@ complete identity; the record has no per-protocol duplicate.
 | Field | Type and constraint |
 | --- | --- |
 | `id` | Required exact public route name; one record per ID |
-| `protocols` | Required nonempty unique array from `chat-completions`, `responses`, and `messages`, in canonical order (`chat-completions`, `messages`, `responses`); the candidate list and policy apply to every declared protocol |
-| `candidates` | Required nonempty unique array of registered qualified concrete names; each must publish every declared protocol. Bare provider IDs and alias references are invalid |
+| `protocols` | Required nonempty unique array from `chat-completions`, `responses`, and `messages`, in canonical order (`chat-completions`, `messages`, `responses`); every candidate must serve each declared protocol natively or through its Provider's conversion, and the candidate list and policy apply to every declared protocol |
+| `candidates` | Required nonempty unique array of registered qualified concrete names; each must publish every declared protocol natively or through its Provider's conversion. Bare provider IDs and alias references are invalid |
 | `candidate_reasoning_effort` | Optional map from exact members of `candidates` to nonempty effort strings without whitespace/control characters; omission or an empty map means no overrides. Valid only when at least one declared protocol is `chat-completions` or `responses`; values require the positive effective capability declaration and supported native protocol in [Request parameters](../model-routing/spec.md#request-parameters). |
 | `enabled` | Optional boolean, default true |
 | `continuity` | Optional `session` or `stateless`, default `session`; shared by every caller and every declared protocol. Stateless requests still require qualified independent request context. |
@@ -685,9 +722,10 @@ complete identity; the record has no per-protocol duplicate.
 Duplicate route IDs and collisions with registered concrete public IDs in the same
 declared protocol scope are invalid, including disabled entries. Missing, empty,
 duplicate, or unregistered candidates are invalid configuration. A route that
-declares a protocol a candidate does not publish is invalid configuration. Split
-the route or drop the protocol. A candidate may publish protocols the route does
-not declare. Disabled or currently unavailable registered candidates remain
+declares a protocol a candidate does not serve natively or through its Provider's
+declared conversion is invalid configuration. Split the route or drop the
+protocol. A candidate may publish protocols the route does not declare. Disabled
+or currently unavailable registered candidates remain
 references, not automatic replacements. Selection, priority ownership, continuity
 evidence, and activation blockers follow [Model aliases](../model-routing/spec.md#model-aliases).
 Removing or replacing candidate membership removes overrides for departed

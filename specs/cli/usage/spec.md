@@ -28,6 +28,10 @@ states which basis applied.
 `DIMENSION` is `provider`, `model`, `requested`, `target`, `protocol`, `outcome`,
 `origin`, or `day`. `--by` is required for `usage breakdown` and takes exactly one value.
 A `day` row uses a local calendar date as its `key`.
+The `protocol` dimension groups by request protocol. A request served through a
+[declared conversion](../../protocol-conversion/spec.md) keeps that request
+protocol for grouping; its counters are interpreted under the upstream protocol
+and remain non-comparable across protocols.
 
 ## Read behavior
 
@@ -112,7 +116,7 @@ share the ledger epoch.
 
 | Field | Contract |
 | --- | --- |
-| `token_comparability` | Token buckets are protocol-scoped and exclusive; raw bucket totals must not be compared across protocols or providers. |
+| `token_comparability` | Token buckets are protocol-scoped and exclusive; raw bucket totals must not be compared across protocols or providers. A converted request's counters are recognized under its upstream protocol and grouped under its request protocol. |
 | `cached_input` | Cache-read and cache-write are separate priced buckets and are never added to input; an input cost estimate can overstate when a provider counts cached prompt tokens inside its input counter and no cache counter is recognized. |
 | `cost_basis` | Estimates are frozen reference prices at write time; subscription-backed records are labeled and their estimate is API-equivalent, not a billed amount. |
 | `probes` | Probe tokens are included in token totals but excluded from request, outcome, and duration counts. |

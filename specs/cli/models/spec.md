@@ -13,7 +13,7 @@ saved fields. Use [common CLI rules](../spec.md),
 | Command | Result |
 | --- | --- |
 | `model list [--provider ID] [--protocol P] [--kind KIND]` | Compact concrete/alias identities, declared protocol support, shared publication, and availability. `KIND` is `concrete` or `alias`; omission includes both. `--protocol P` filters alias rows to routes that declare `P`. |
-| `model inspect QUALIFIED [--protocol P]` | Concrete model details across all supported protocols; optional protocol filters the details. Include effective metadata/provenance, local overrides, configured protocol-scoped `effort_map`, revision-scoped local array indices, capabilities, priority/rules, and file/loaded differences. |
+| `model inspect QUALIFIED [--protocol P]` | Concrete model details across all served protocols; optional protocol filters the details. Include effective metadata/provenance, local overrides, configured request-protocol-scoped `effort_map`, revision-scoped local array indices, capabilities, priority/rules, and file/loaded differences. |
 | `model inspect ID [--protocol P]` | Inspect one model-alias definition, its declared `protocols`, candidates, shared continuity, and availability. `--protocol` is an optional projection filter and must be a declared protocol. An unknown ID is `unknown_resource`; an undeclared protocol is `invalid_arguments`. |
 
 | Inspection fact | Contract |
@@ -21,8 +21,8 @@ saved fields. Use [common CLI rules](../spec.md),
 | Concrete identity | A qualified name identifies a model independently of protocol; inspect requires no protocol operand. Filtering cannot manufacture protocol support or upstream access. |
 | Alias identity | The route ID alone; protocol is not part of alias identity. Inference and agent model/default/role operations still require an explicit protocol. |
 | List `kind` | `concrete` or `alias`. |
-| List `protocols` | For an alias row, the declared protocol list. |
-| List `published_protocols` | For an alias row, equal to `protocols` while enabled and empty while disabled. Derived only from enabled existing provider/model/alias definitions and declared supported protocols, never native Agent selections. Publication is not proof of upstream success. |
+| List `protocols` | For an alias row, the declared protocol list; for a concrete row, the Provider's served protocols (native endpoints plus declared conversions). |
+| List `published_protocols` | For an alias row, equal to `protocols` while enabled and empty while disabled. Derived only from enabled existing provider/model/alias definitions and their served protocols, never native Agent selections. Publication is not proof of upstream success. |
 | Inspect alias projection | Without `--protocol`, the report uses the first declared protocol and names it in `protocol`. With `--protocol`, the report uses the declared filter and keeps the full definition under `definition`. |
 | Availability | Disabled/unavailable/unsupported conditions follow the model contract. |
 | Shared publication | Every shared-key holder sees the same list; no gateway-model CRUD, publishing/permission table, or automatic catalog enrollment. |
@@ -101,8 +101,10 @@ needed file revision, and saved/loaded outcome; full metadata remains in inspect
 
 These are ordinary configuration mutations with the shared dry-run, revision,
 validation, and saved/loaded result rules, not a separate preview/apply workflow.
-`P` must be `chat-completions` or `responses` and supported by the model;
-Messages is rejected. `INPUT` and `UPSTREAM` must be nonempty and contain no
+`P` must be `chat-completions` or `responses` and served by the model natively or
+through its Provider's declared [conversion](../../protocol-conversion/spec.md);
+Messages is rejected. A conversion pair owns the upstream control that receives
+the resolved value. `INPUT` and `UPSTREAM` must be nonempty and contain no
 whitespace or control characters. `UPSTREAM` must be an explicitly declared
 effort in the accepted effective metadata after overrides; unknown, disabled, or
 toggle-only reasoning does not qualify it. Invalid names, protocols, and targets

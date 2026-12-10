@@ -49,6 +49,32 @@ Provider and AgentTarget remain the principal independently managed objects.
 Model remains provider-owned. ModelAlias references existing Models and does not
 create an account pool. Mapping needs no independent identity or lifecycle.
 
+## Protocol conversion eligibility
+
+Conversion eligibility answers whether converted traffic may reach an
+integration's native operation. It is an integration qualification, not a
+protocol-family, endpoint-host, or catalog-entry property. The provider contract
+owns it because the deciding facts are provider facts: the finite operation set,
+the client and session identity the service requires, plan and billing
+restrictions, and any documented refusal to serve converted traffic.
+
+| Layer | Owns | Cannot add |
+| --- | --- | --- |
+| Integration contract and registry | Eligible pairs and the native operation each pair may use | A local Provider's declaration, another operation, or an upstream protocol |
+| Provider declaration | One request protocol to one eligible target for that instance | Eligibility, a supported pair, or a target endpoint |
+| Gateway | Pair validation, request/response conversion, and evidence | A pair, eligibility, an upstream capability, or client identity |
+
+The split keeps conversion from becoming a route around provider restrictions.
+A protocol name alone is not eligibility: the `messages` operation may be
+documented and still be unavailable for converted traffic under a plan or client
+contract. Eligibility can therefore be empty for an integration that otherwise
+supports the target protocol natively.
+
+The user declaration and the integration eligibility are both required. Crossing
+them would produce one of two failures: an ineligible pair pretending to be
+supported, or an eligible pair that never receives traffic because no Provider
+selected it. Neither is a valid silent default.
+
 ## OMP precedent
 
 OMP separates selectable names (`thinking.efforts`) from wire values
@@ -164,8 +190,10 @@ Model effort maps are gateway-only. Direct native entries retain the actual
 upstream capability declarations; tmax does not install these maps into an
 Agent's mapping carrier, even if that Agent can represent one. OMP's native
 carriers do not qualify gateway maps on direct routes or a Messages provider's
-wire effort encoding. Do not introduce cross-protocol translation,
-thinking-budget conversion, or unsupported Messages effort writes.
+wire effort encoding. Do not introduce undeclared cross-protocol translation,
+thinking-budget conversion, or unsupported Messages effort writes; a declared
+[conversion pair](../protocol-conversion/spec.md) owns its own bounded effort
+mapping.
 
 Existing DSH empty-selector suppression remains a native representation limit:
 `reasoningEfforts: false` marks the native alias non-reasoning. It does not prove

@@ -114,11 +114,14 @@ whether tmax is on the inference request path. Direct delivery keeps tmax off
 that path. Relayed delivery sends every request through the gateway. Both forms
 exist independently. A target may contain direct and relayed entries together
 where its native capabilities permit; there is no target-wide mode.
-The gateway must perform same-protocol forwarding only. It must not translate
-Responses, Chat Completions, or Anthropic Messages into one another.
-Model protocol availability follows configured provider endpoints under
-[endpoint resolution](../integrations/spec.md#endpoint-resolution), not a
-per-model qualification whitelist.
+The gateway forwards each request under the protocol the caller used. It may
+serve a different native protocol only through an explicit provider
+[protocol conversion](../protocol-conversion/spec.md) for a supported conversion
+pair and an eligible integration. It must not infer a conversion, chain
+conversions, or silently change the request protocol.
+Model protocol availability follows configured provider endpoints and declared
+conversions under [endpoint resolution](../integrations/spec.md#endpoint-resolution),
+not a per-model qualification whitelist.
 Known provider integrations identify one service product and fixed destination
 set, including regional alternatives as distinct integration IDs. The derived
 `tmax-gateway` integration is the only exception; see
@@ -252,8 +255,9 @@ effective result, with an action to remove an override and restore inheritance.
 Custom setup must expose locally supported integration choices without requiring
 a catalog entry, catalog download, credentials, or a running gateway. Each choice
 must identify its stable integration ID, native protocols, base-URL convention,
-required setup fields, and supported authentication methods. These declarations
-do not verify an endpoint or grant a subscription entitlement.
+required setup fields, supported authentication methods, and eligible
+[conversion pairs](../integrations/spec.md#protocol-conversion-eligibility).
+These declarations do not verify an endpoint or grant a subscription entitlement.
 
 Endpoint selection follows the shared
 [endpoint-resolution contract](../integrations/spec.md#endpoint-resolution).
@@ -679,7 +683,7 @@ is recovery data, not expected configuration.
 The gateway serves compatible local clients independently of Agent
 configuration management. No registered agent target or client record is required.
 It exposes one shared model list derived from enabled provider models and
-alias definitions under their declared protocols, not another publication or
+alias definitions under their served protocols, not another publication or
 permission list. An Agent's model picker can show a subset without
 restricting requests to the gateway. Runtime requests do not create configuration.
 
@@ -716,13 +720,13 @@ configuration, using qualified `provider-id/model-id` public names. They do not
 require another route resource. Concrete requests pin that model; unknown or
 unavailable models must not cause registration, fuzzy lookup, or implicit fallback.
 
-A model alias is one named route with declared native protocols and a required
+A model alias is one named route with declared protocols and a required
 nonempty list of unique, registered qualified
 `provider-id/model-id` references under
 [Model selection](../model-routing/spec.md#model-aliases). Candidate-local settings
 belong to that alias, not to independent candidate objects or a second model
 lifecycle. The alias is not a new model, account pool, separate publication
-resource, or protocol converter.
+resource, or protocol conversion resource.
 The [multi-source example](../model-routing/spec.md#multi-source-model-alias-example)
 shows different upstream IDs behind one request ID. Concrete gateway access still
 needs no alias definition.
@@ -731,9 +735,11 @@ Matching protocol names are necessary but not sufficient. Before applying an
 agent configuration, the product must check the known transport, streaming, tool-call,
 reasoning, context, and conversation-state requirements of the selected agent
 against the selected upstream. A known unsupported requirement must block the
-configuration change or request with an actionable explanation. The gateway must not strip
-unsupported fields to make a request appear successful, fabricate tool results,
-or rebuild conversation history on behalf of an incompatible client.
+configuration change or request with an actionable explanation. Except for a
+[conversion pair's](../protocol-conversion/responses-messages/spec.md#declared-discards) declared
+discards, the gateway must not strip unsupported fields to make a request appear
+successful, fabricate tool results, or rebuild conversation history on behalf of
+an incompatible client.
 
 Support must be declared for the actual operations, not just a protocol family.
 The shared [operation and resource-identity contract](../integrations/spec.md#supported-operations-and-resource-identity)
@@ -744,9 +750,11 @@ proof of resource ownership.
 
 Forwarding must preserve request semantics, provider-required session identity,
 stream event order, tool-call identifiers and results, upstream error meaning,
-and available usage information. Cancellation must end upstream consumption as
-far as the upstream transport supports. Alias replacement, routing headers,
-and authorized credential handling must not become protocol translation.
+and available usage information, except where a declared conversion pair owns a
+documented mapping and loss. Cancellation must end upstream consumption as far
+as the upstream transport supports. Alias replacement, routing headers, and
+authorized credential handling must not become an undeclared protocol
+conversion.
 
 Native settings and requests own inference parameters except explicit model
 effort maps and alias-candidate fixed reasoning effort under
@@ -1226,7 +1234,9 @@ versions and provider-authorized credentials where a provider request is needed:
    the browser is closed. Configure both entries in one supported Agent target.
    Serve an independently configured client without registering any agent target.
 5. Complete streaming output and a tool-call round trip for each advertised
-   agent/protocol route. Reject a protocol mismatch before upstream inference.
+   agent/protocol route, natively or through a declared
+   [conversion](../protocol-conversion/spec.md), and return that protocol's shape.
+   Reject an undeclared protocol mismatch before upstream inference.
 6. Expose an expired login, revoked key, unavailable upstream, stale usage source,
    and exhausted quota as distinct conditions when the upstream evidence permits.
 7. Reject invalid shared gateway keys, unavailable models, and untrusted cross-site
