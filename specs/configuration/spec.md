@@ -519,6 +519,7 @@ Failure conditions are shared by `failure_policy.errors` and alias `fallback`:
 | `http_statuses` | Optional unique array of integer HTTP error statuses 400–599; default empty |
 | `connection_errors` | Optional boolean, default false; connection-establishment failures |
 | `transport_errors` | Optional boolean, default false; ambiguous transport failures |
+| `quota_denials` | Optional boolean, default false; selects provider-recognized quota denials whatever HTTP status carries them. A bare status is never inferred as a denial. |
 
 At least one condition must be selected. Unknown fields, duplicate statuses,
 incomplete policies, zero counts/durations, and unrepresentable expiry are invalid

@@ -185,6 +185,7 @@ validation and the meaning of an omitted custom base.
 | `failure_policy.enabled` | Boolean; default true for an explicitly complete policy. |
 | `failure_policy.errors.http_statuses` | Comma-separated unique integers 400–599. |
 | `failure_policy.errors.connection_errors`, `failure_policy.errors.transport_errors` | Booleans selecting failure classes. |
+| `failure_policy.errors.quota_denials` | Boolean selecting provider-recognized quota denials regardless of HTTP status. |
 | `failure_policy.consecutive_failures` | Positive unsigned 32-bit threshold. |
 | `failure_policy.priority` | Signed fixed replacement score, not a delta or cap. |
 | `failure_policy.duration_seconds` | Positive integer duration in seconds. |

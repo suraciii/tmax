@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 fn yes() -> bool {
     true
 }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 /// Agents whose native default effort is a caller-facing name shaped by the model projection.
 pub(crate) const PROJECTED_EFFORT_AGENTS: &[&str] = &["dsh", "pi", "omp", "opencode"];
 /// Agents whose native default effort is a verbatim native value with no selector validation.
@@ -330,6 +333,12 @@ pub struct FailureConditions {
     pub connection_errors: bool,
     #[serde(default)]
     pub transport_errors: bool,
+    /// Select provider-recognized quota denials, whatever HTTP status carries them.
+    ///
+    /// Omitted when false so a policy that never selected this condition keeps
+    /// its pre-existing serialized form and persisted failure-state identity.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quota_denials: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -835,6 +844,7 @@ fn validate_failure_conditions(conditions: &FailureConditions, path: &str) -> Re
     if conditions.http_statuses.is_empty()
         && !conditions.connection_errors
         && !conditions.transport_errors
+        && !conditions.quota_denials
     {
         return Err(invalid(path));
     }
@@ -1400,6 +1410,22 @@ mod tests {
                 valid.as_bytes()
             );
         }
+    }
+
+    #[test]
+    fn quota_denial_condition_is_explicit_and_needs_no_status_list() {
+        let base = "version=2\n[providers.p]\nintegration='custom'\n[providers.p.endpoints]\nchat-completions='http://127.0.0.1:39999'\n[providers.p.models.m]\n";
+        let alias = "[[model_aliases]]\nid='fallback'\nprotocols=['chat-completions']\ncandidates=['p/m']\ncontinuity='stateless'\n";
+        let selected = format!("{base}{alias}fallback={{quota_denials=true}}\n");
+        let parsed = parse(&selected).unwrap();
+        let conditions = parsed.model_aliases[0].fallback.as_ref().unwrap();
+        assert!(conditions.quota_denials);
+        assert!(conditions.http_statuses.is_empty());
+        let unselected = format!("{base}{alias}fallback={{quota_denials=false}}\n");
+        assert_eq!(
+            parse(&unselected).unwrap_err().code,
+            "invalid_configuration"
+        );
     }
 
     #[test]

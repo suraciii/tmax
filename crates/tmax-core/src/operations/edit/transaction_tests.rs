@@ -961,3 +961,48 @@ async fn a_selection_the_client_can_take_is_saved_without_a_forced_blocker() {
         "responses"
     );
 }
+
+#[tokio::test]
+async fn alias_quota_denial_fallback_condition_saves_and_validates_atomically() {
+    let text = "version=2\n[providers.p]\nintegration='custom'\n[providers.p.endpoints]\nchat-completions='http://127.0.0.1:39999'\n[providers.p.models.m]\n[[model_aliases]]\nid='route'\nprotocols=['chat-completions']\ncandidates=['p/m']\ncontinuity='stateless'\nfallback={http_statuses=[429]}\n";
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    store.write_raw("tmax.toml", text.as_bytes()).unwrap();
+    let request = Request {
+        command: vec!["model".into(), "alias".into(), "update".into()],
+        operands: vec!["route".into()],
+        arguments: BTreeMap::from([(
+            "set".into(),
+            vec!["fallback.quota_denials".into(), "true".into()],
+        )]),
+        dry_run: false,
+        if_revision: None,
+    };
+    crate::operations::commands::validate(&request).unwrap();
+    execute(&store, &request).await.unwrap();
+    let saved = config::load(&store).unwrap();
+    let conditions = saved.config.model_aliases[0].fallback.as_ref().unwrap();
+    assert!(conditions.quota_denials);
+    assert_eq!(conditions.http_statuses, vec![429]);
+    assert!(saved.document.to_string().contains("quota_denials"));
+
+    let bytes = std::fs::read(store.root.join("tmax.toml")).unwrap();
+    let invalid = Request {
+        command: vec!["model".into(), "alias".into(), "update".into()],
+        operands: vec!["route".into()],
+        arguments: BTreeMap::from([
+            ("clear".into(), vec!["fallback.http_statuses".into()]),
+            (
+                "set".into(),
+                vec!["fallback.quota_denials".into(), "false".into()],
+            ),
+        ]),
+        dry_run: false,
+        if_revision: None,
+    };
+    assert_eq!(
+        execute(&store, &invalid).await.unwrap_err().code,
+        "invalid_configuration"
+    );
+    assert_eq!(std::fs::read(store.root.join("tmax.toml")).unwrap(), bytes);
+}

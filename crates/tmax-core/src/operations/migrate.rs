@@ -940,6 +940,7 @@ mod tests {
                 http_statuses: vec![429],
                 connection_errors: false,
                 transport_errors: false,
+                quota_denials: false,
             })
         );
         assert_eq!(alias.candidate_reasoning_effort["up/model"], "high");

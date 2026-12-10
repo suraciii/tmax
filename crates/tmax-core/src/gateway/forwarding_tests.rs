@@ -19,6 +19,20 @@ fn key_comparison_requires_exact_bytes() {
     assert!(!matches_key(b"abcx", b"abc"));
     assert!(!matches_key(b"ab", b"abc"));
 }
+
+#[test]
+fn failure_accounting_keeps_a_qualified_denial_when_persistence_failed() {
+    assert_eq!(
+        failure_accounting_reason(true, Some("quota_state_unavailable")),
+        Some("quota_suspended")
+    );
+    assert_eq!(
+        failure_accounting_reason(false, Some("upstream_connection_failed")),
+        Some("upstream_connection_failed")
+    );
+    assert_eq!(failure_accounting_reason(false, None), None);
+}
+
 #[tokio::test]
 async fn go_quota_inspection_waits_for_delayed_complete_json_and_replays_bytes() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -223,6 +237,66 @@ async fn failed_denial_persistence_keeps_original_response_and_safe_evidence() {
     assert!(record.evidence_gap);
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(response.headers()["x-upstream-test"], "kept");
+    let chunks: Vec<_> = response
+        .into_stream()
+        .map(|chunk| chunk.unwrap())
+        .collect()
+        .await;
+    assert_eq!(chunks.concat(), payload.as_bytes());
+    server.abort();
+}
+
+#[tokio::test]
+async fn balance_denial_is_inspected_suspended_and_replayed_before_fallback() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let payload = r#"{"error":{"type":"invalid_request_error","message":"Your OpenCode Go limit is used up. Use balance is on, but your balance is empty."},"metadata":{"workspace":"wrk_1","source":"go_balance","action":{"kind":"add_balance"}}}"#;
+    let app = Router::new().fallback(move || async move {
+        (
+            StatusCode::PAYMENT_REQUIRED,
+            [("x-upstream-test", "kept")],
+            payload,
+        )
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_temporary, runtime, config) = fixture();
+    let mut go = config.clone();
+    let provider = go.providers.get_mut("p").unwrap();
+    provider.integration = Some("opencode-go".into());
+    provider.endpoints.clear();
+    go.model_aliases[0].continuity = Some("stateless".into());
+    publish(&runtime, &config, &go, "balance-denial");
+    let lineage = crate::inputs::Snapshot::capture_loaded(&runtime.store, &go, None);
+    let (identity, authorization, _) = lineage.destination_identity("p", "m").unwrap();
+    let quota_epoch = crate::observations::quota_epoch_for_binding(
+        &lineage,
+        &go,
+        "p",
+        (&identity, &authorization),
+    );
+    let attempt = AttemptContext {
+        snapshot: Arc::new(crate::gateway::test_support::test_snapshot(
+            &go,
+            "balance-denial",
+        )),
+        provider: "p".into(),
+        identity,
+        authorization,
+        reset_epoch: "0".into(),
+        quota_epoch,
+    };
+    let response = reqwest::get(format!("http://{address}/")).await.unwrap();
+    let inspected = inspect_quota_response(response, &go.providers["p"]).await;
+    let denial = inspected.1.as_ref().expect("balance denial is qualified");
+    assert!(denial.window.is_none());
+    let mut record = runtime.history.begin();
+    let (response, failed) = persist_inspected_quota(inspected, &attempt, &runtime, &mut record);
+    assert!(!failed);
+    assert_eq!(
+        crate::observations::quota_status(&runtime.store, &go, "p", false).unwrap()["state"],
+        "suspended"
+    );
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
     let chunks: Vec<_> = response
         .into_stream()
         .map(|chunk| chunk.unwrap())

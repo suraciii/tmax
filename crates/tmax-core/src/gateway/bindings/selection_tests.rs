@@ -639,6 +639,57 @@ fn confirmed_denial_skips_provider_and_manual_resume_fences_old_admission() {
 }
 
 #[test]
+fn balance_denial_suspends_the_provider_and_next_selection_uses_another_account() {
+    let (_directory, runtime, config) = fixture();
+    let mut go = config.clone();
+    let provider = go.providers.get_mut("p").unwrap();
+    provider.integration = Some("opencode-go".into());
+    provider.endpoints.clear();
+    go.model_aliases[0].continuity = Some("stateless".into());
+    publish(&runtime, &config, &go, "balance-suspension");
+    runtime
+        .store
+        .write_raw("tmax.toml", toml::to_string(&go).unwrap().as_bytes())
+        .unwrap();
+    let lineage = crate::inputs::Snapshot::capture_loaded(&runtime.store, &go, None);
+    let (incarnation, authorization, _) = lineage.destination_identity("p", "m").unwrap();
+    let epoch = crate::observations::quota_epoch_for_binding(
+        &lineage,
+        &go,
+        "p",
+        (&incarnation, &authorization),
+    );
+    let denial = crate::provider_integration::quota_denial(
+        &go.providers["p"],
+        402,
+        br#"{"error":{"type":"invalid_request_error","message":"Your OpenCode Go limit is used up"},"metadata":{"workspace":"wrk_1","source":"go_balance","action":{"kind":"add_balance"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(denial.window, None);
+    crate::observations::record_quota_denial(
+        &runtime.store,
+        &go,
+        "p",
+        (&incarnation, &authorization),
+        &epoch,
+        &denial,
+    )
+    .unwrap();
+    let at = Utc::now();
+    let choice = runtime
+        .choose(
+            &test_snapshot(&go, "balance-suspension"),
+            "dynamic",
+            "chat-completions",
+            &json!({"messages":[{"role":"user","content":"hello"}]}),
+            &native_headers(at),
+            at,
+        )
+        .unwrap();
+    assert_eq!(choice.selection.provider, "q");
+}
+
+#[test]
 fn unreadable_go_quota_state_excludes_only_go_candidates() {
     let (_directory, runtime, config) = fixture();
     let mut go = config.clone();

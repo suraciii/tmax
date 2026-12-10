@@ -31,6 +31,7 @@ fn conditions() -> FailureConditions {
         http_statuses: vec![429],
         connection_errors: false,
         transport_errors: false,
+        quota_denials: false,
     }
 }
 fn request(protocol: &str) -> axum::extract::Request {
@@ -241,6 +242,7 @@ async fn successful_stream_headers_commit_destination_even_when_stream_reports_e
         http_statuses: vec![429, 503],
         connection_errors: true,
         transport_errors: true,
+        quota_denials: false,
     });
     publish(&runtime, &old, &config, "partial-stream");
     runtime.open();
@@ -289,6 +291,7 @@ fn track_all_failures(config: &mut Config) {
                 http_statuses: vec![429],
                 connection_errors: true,
                 transport_errors: true,
+                quota_denials: false,
             },
             consecutive_failures: 2,
             priority: -5,
@@ -300,6 +303,7 @@ fn track_all_failures(config: &mut Config) {
         http_statuses: vec![429],
         connection_errors: true,
         transport_errors: true,
+        quota_denials: false,
     });
 }
 

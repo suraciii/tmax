@@ -737,17 +737,20 @@ eligibility.
 | Condition | Request behavior |
 | --- | --- |
 | Configured upstream HTTP error or configured connection/transport failure before delivery | Select the highest-current-priority eligible, unattempted provider among the admitted alias candidates. Resolve its own endpoint, model, authorization, and explicit effort from the original request. |
+| A provider reports a qualified quota denial and the alias selected `quota_denials` | Record the denial before delivery, then select the highest-current-priority eligible, unattempted candidate. The denial remains suspension evidence for later requests. |
 | A provider has already been attempted | Never attempt that provider again within this request, including through another of its models. No delay, waiting queue, or same-provider retry loop. |
 | Later candidate fails request/effort validation | Reject; fallback cannot evade validation or silently change controls. |
 | No unattempted eligible candidate remains | Deliver the last upstream HTTP rejection when available, or the transport failure. Retain the attempted-provider chain. |
 | Successful response delivery has begun, including streaming headers | Never switch, splice output, or replay after partial delivery. |
 | Client cancellation, local capacity failure, or local validation failure | Do not fallback or count it as a provider failure. |
 
-HTTP error classes and connection/transport conditions are explicit user choices,
-not inferred quota signals. Selecting 5xx or ambiguous transport failures must
-disclose possible duplicate execution and billing. No response bytes is not proof
-of no upstream execution. There is no implicit inference timeout or background
-recovery probe. A request retains one local active slot across all attempts.
+HTTP error classes, connection/transport conditions, and provider-qualified quota
+denials are explicit user choices, not inferred quota signals. Selecting 5xx or
+ambiguous transport failures must disclose possible duplicate execution and
+billing. A qualified quota denial is recognized from provider-structured evidence,
+not from a bare HTTP status. No response bytes is not proof of no upstream
+execution. There is no implicit inference timeout or background recovery probe. A
+request retains one local active slot across all attempts.
 
 A provider may opt into one failure priority policy. Its condition list is
 independent of an alias's fallback conditions. Matching failures from gateway
