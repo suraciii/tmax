@@ -5,7 +5,9 @@ usage analytics. The [spec](spec.md) owns observable behavior. The
 [product contract](../product/spec.md#billing-quota-and-renewal-information)
 owns billing scope and cost-estimate boundaries; [diagnostics](../diagnostics/spec.md#session-only-bounded-history)
 owns diagnostic history bounds; [model selection](../model-routing/spec.md#selection-and-continuity)
-owns quota observation use and eligibility.
+owns quota observation use and eligibility. The [usage sources
+design](sources/design.md) owns usage source plugins and their display-only
+reading boundary.
 
 ## Laws
 
@@ -45,6 +47,10 @@ owns quota observation use and eligibility.
 10. **One accounting authority.** Cost is computed once, when the record is
     written, from the effective price then in force. No later read, price change,
     or report recomputes a retained estimate.
+11. **Display-only sources stay separate.** A reading produced by a usage
+    source is not a quota observation. It is a dated display fact only; no quota
+    guard, suspension, eligibility, admission, priority, failure, or input
+    decision reads it.
 
 ## Placement
 
@@ -53,6 +59,7 @@ flowchart TB
     subgraph Existing["Existing authorities"]
         G["Gateway request lifecycle\n(forwarding, outcomes)"]
         O["Provider quota observation\n(current head, applicability)"]
+        S["Usage source plugin\n(display-only extraction)"]
         D["Diagnostic request history\n(memory-only, inspectable)"]
     end
     subgraph Usage["Usage analytics"]
@@ -63,12 +70,15 @@ flowchart TB
     end
     G -->|"terminal typed facts"| L
     O -->|"dated reading"| H
+    G -->|"terminal response headers"| S
+    S -->|"dated reading"| H
     L --> P
     H --> P
     P --> I
     I -.->|"suggested explicit operation"| G
     L -. "blocked" .-> E["Eligibility, priority, guard,\nadmission, failure counters"]
     H -. "blocked" .-> E
+    S -. "blocked" .-> E
     D -. "separate lifecycle" .-> L
 ```
 
@@ -92,6 +102,8 @@ The chosen store is one embedded SQL database file
 | Coherence | One report holds one explicit read transaction from its first aggregate read to its last, so totals, gaps, and readings describe one committed snapshot; a concurrent commit is either fully before or fully after it. |
 | Durability | A committed record survives a process restart. A crash may lose only uncommitted batched records; the loss is reported as an unknown restart gap, never as a fabricated count. |
 | Schema | The store carries an integer schema version. Adding upstream-protocol evidence migrates the store to the next version; existing rows carry no upstream protocol and are interpreted under their request protocol. Unsupported newer versions and corrupt stores are typed unavailable, never empty or misread. |
+| Reading provenance | A plugin reading uses the reserved source identity `plugin:<id>@<version>`; an integration reading keeps its integration source name. No schema change is needed, and existing rows remain integration-sourced. A plugin reading is never compared with an integration reading. |
+| Evidence gaps | A failed allowance extraction or normalization increments a separate evidence-missing count in the reading coverage. A failed append increments the reading dropped count instead; the two gaps are never merged. |
 | Privileges | The directory and file are restricted to the current operating-system user. File permissions are not encryption. |
 | Independent lifecycles | The store is separate from the in-memory request history, the error log, observations, input heads, session bindings, recovery state, and settings. Clearing one never clears another. |
 
@@ -197,7 +209,8 @@ credentials, request history, or provider consoles.
 
 `quota_pace` evaluates these conditions in order and reports the first failing
 reason: fewer than two comparable readings for the binding and window
-(`single_reading`); readings exist but their binding handles differ
+(`single_reading`); a reading comes from a user-installed usage source
+(`unverified_source`); readings exist but their binding handles differ
 (`binding_changed`); the ledger does not cover the interval
 (`window_before_coverage`); a known coverage gap may fall inside the evaluated
 reading interval (`coverage_gap`); the basis cannot convert observed tokens to
@@ -226,6 +239,8 @@ or contradict the existing product boundaries.
   provider-plan tables.
 - Per-session, per-project, per-turn, subagent, or five-hour-block reporting.
 - Replacing diagnostic request history or the error log.
+- Treating a user-installed usage source as a quota observation, routing input,
+  subscription fact, or bill.
 
 ## Implementation status
 

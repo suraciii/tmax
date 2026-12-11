@@ -69,6 +69,62 @@ async fn effort_map_mutations_upsert_isolate_protocols_and_restore_identity() {
 }
 
 #[tokio::test]
+async fn provider_usage_source_requires_an_installed_matching_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let base = "version=2\n[providers.p]\nintegration='custom'\n[providers.p.endpoints]\nchat-completions='http://127.0.0.1:39999'\n";
+    store.write_raw("tmax.toml", base.as_bytes()).unwrap();
+    let request = Request {
+        command: vec!["provider".into(), "update".into()],
+        operands: vec!["p".into()],
+        arguments: BTreeMap::from([(
+            "set".into(),
+            vec![
+                "usage_source.plugin".into(),
+                "openkodo-credits".into(),
+                "usage_source.version".into(),
+                "1.0.0".into(),
+            ],
+        )]),
+        dry_run: false,
+        if_revision: None,
+    };
+    assert_eq!(
+        execute(&store, &request).await.unwrap_err().code,
+        "invalid_configuration"
+    );
+    assert_eq!(
+        std::fs::read(store.root.join("tmax.toml")).unwrap(),
+        base.as_bytes()
+    );
+
+    std::fs::create_dir_all(store.root.join("usage-sources")).unwrap();
+    std::fs::write(
+        store.root.join("usage-sources/openkodo-credits.toml"),
+        r#"
+schema = "tmax.usage-source/1"
+id = "openkodo-credits"
+version = "1.0.0"
+window = "credits"
+basis = "credit"
+unit = "micro-credit"
+[extract]
+remaining = { from = "header", name = "x-openkodo-credits-remaining-micros", type = "exact_decimal" }
+"#,
+    )
+    .unwrap();
+    execute(&store, &request).await.unwrap();
+    assert_eq!(
+        config::load(&store).unwrap().config.providers["p"]
+            .usage_source
+            .as_ref()
+            .unwrap()
+            .version,
+        "1.0.0"
+    );
+}
+
+#[tokio::test]
 async fn effort_map_dry_run_and_invalid_targets_never_persist() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().into());

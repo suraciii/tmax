@@ -132,7 +132,7 @@ escape hatch, never the required setup or repair path for supported fields.
 Manual edits activate through explicit reload or a subsequent executed management
 edit that activates the whole valid file, not through a hidden watcher.
 Secrets, native sessions, catalog snapshots, stable internal model identities,
-usage observations, input values, and active/applied-state records are not copied into this
+usage source readings, input values, and active/applied-state records are not copied into this
 file. The accepted metadata snapshot is retained under `~/.tmax`; an inaccessible
 snapshot must not be replaced by newly downloaded defaults without explicit
 catalog application. Declaration validation must not launch sign-in, start a gateway,
@@ -273,6 +273,7 @@ Supported provider fields:
 | `subscription` | Optional user-maintained subscription information |
 | `models` | Table of explicitly registered concrete models keyed by exact upstream model ID |
 | `inputs` | Optional table of named provider-local input declarations; omission means empty |
+| `usage_source` | Optional usage source plugin declaration for a custom provider; omission means no plugin evidence. See [Provider usage source declaration](#provider-usage-source-declaration). |
 | `quota_guard` | Optional provider-scoped policy table; omission disables it. See [Quota guard fields](#quota-guard-fields). |
 | `failure_policy` | Optional provider-wide consecutive-error fixed-priority policy; omission disables it. See [Failure policy fields](#failure-policy-fields). |
 
@@ -359,6 +360,52 @@ because existing documents keep their meaning. An older build that does not know
 the field rejects the document as an unknown field; downgrade to such a build is
 not supported. The current build accepts all existing version-2 documents
 because the table is optional.
+
+### Provider usage source declaration
+
+`[providers.<id>.usage_source]` enables one installed [usage source
+plugin](../usage-analytics/sources/spec.md) for one custom provider. It is a
+display-evidence declaration, not an integration, endpoint, authentication, or
+routing declaration.
+
+```toml
+[providers.openkodo.usage_source]
+plugin = "openkodo-credits"
+version = "1.0.0"
+```
+
+| Field | Type and meaning |
+| --- | --- |
+| `plugin` | Required stable plugin ID of an installed, valid manifest. |
+| `version` | Required exact manifest version. A semantic change is a different version; a range is invalid. |
+
+Validation rules:
+
+- Only a provider whose integration is `custom` may carry the table.
+- At most one usage source is declared per provider; there is no merging,
+  precedence, fallback, or implicit provider-host matching.
+- A provider update that sets the declaration requires an installed manifest
+  with the declared ID and version and the `tmax.usage-source/1` schema. A
+  missing, invalid, or version-mismatched manifest is `invalid_configuration` at
+  `providers.<id>.usage_source`.
+- The table carries no URL, command, environment expression, header name,
+  credential, or free-form option. Extraction fields belong to the plugin
+  manifest.
+- Clearing the container stops future readings. It does not delete retained
+  readings, usage records, or the installed manifest.
+- A hand-edited or previously saved document that names an absent or invalid
+  manifest remains structurally valid and inference stays usable. The usage
+  source is reported unavailable with a typed reason until the manifest is
+  restored, the declaration is changed, or the declaration is cleared.
+  `config validate` reports that availability separately; it does not turn the
+  document into an invalid configuration.
+- A plugin ID referenced by a saved declaration cannot be replaced or removed.
+  Removing a provider clears its declaration; it does not remove the manifest.
+
+The table is additive to configuration format version 2: an absent table keeps
+every existing meaning, and the version does not change. An older build rejects
+the document as an unknown field, consistent with the protocol-conversion
+additive-field rule.
 
 ### Authentication
 

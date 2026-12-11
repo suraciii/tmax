@@ -455,6 +455,12 @@ billing scopes. Unpriced usage must not contribute a fabricated zero. A retained
 allowance reading is dated display evidence; it neither extends a quota
 observation's applicability nor becomes routing, admission, or guard evidence.
 
+A custom provider may declare one local [usage source
+plugin](../usage-analytics/sources/spec.md) for display-only provider-reported
+allowance evidence. It is not a provider integration, subscription,
+quota observation, routing input, or bill; a missing or failed source leaves
+inference and existing routing unaffected.
+
 A provider dashboard is not a machine-readable usage API. When no supported
 query exists, tmax must provide an explicit unknown state, a provider dashboard
 link, and optional user-maintained subscription information. The product must

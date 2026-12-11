@@ -13,6 +13,11 @@ retention, and insight rules. Use [common CLI rules](../spec.md) and
 | `usage breakdown --by DIMENSION [--period PERIOD \| --since INSTANT --until INSTANT]` | The same report scope, with one aggregate row per value of `DIMENSION`. |
 | `usage insights [--period PERIOD \| --since INSTANT --until INSTANT]` | Fired deterministic insights and refusals over the same scope. |
 | `usage clear [--dry-run]` | Explicit removal of retained usage records and allowance readings; dry-run reports the same counts without deleting. |
+| `usage source list` | Installed usage source plugins, validation state, and referencing providers; bounded. |
+| `usage source inspect ID` | One plugin's manifest summary, basis, unit, validation state, and references. |
+| `usage source validate PATH` | Validate a local manifest without installing it; invalid output names the failing manifest field. |
+| `usage source add PATH [--dry-run] [--replace]` | Validate and install one local manifest; never enables a provider. |
+| `usage source remove ID` | Remove one unreferenced installed manifest; a referenced plugin is blocked. |
 
 `PERIOD` is `today`, `7d`, `30d`, `90d`, or `all`; the default is `today`. A
 day-based period starts at the local midnight that begins its trailing calendar-day
@@ -32,6 +37,30 @@ The `protocol` dimension groups by request protocol. A request served through a
 [declared conversion](../../protocol-conversion/spec.md) keeps that request
 protocol for grouping; its counters are interpreted under the upstream protocol
 and remain non-comparable across protocols.
+
+## Usage source commands
+
+These commands manage local, declarative [usage source
+plugins](../../usage-analytics/sources/spec.md). They do not install from the
+network, run plugin code, contact a provider, or enable a provider implicitly.
+
+| Command | Result boundary |
+| --- | --- |
+| `usage source list` | `data.sources`: bounded array of `{id, version, valid, error, providers}`. `valid` is a boolean; `error` is a typed reason when false. `data.references_error` is null or a typed configuration read failure; an unavailable reference set is never reported as no references. |
+| `usage source inspect ID` | `data.source`: manifest summary, window, basis, unit, validation state, and installed path; `data.providers` names saved references; `data.references_error` is null or a typed configuration read failure. |
+| `usage source validate PATH` | `data.validation`: `{valid, errors, source}`; `source` is the normalized manifest summary when valid and null otherwise. Exit 2 when invalid. |
+| `usage source add PATH [--dry-run] [--replace]` | `data.install`: `{dry_run, installed: {id, version, path}, replaced, previous}`. A dry run validates only. A referenced replacement is blocked with exit 3. |
+| `usage source remove ID` | `data.remove`: `{removed: {id, version}, references}`. A referenced plugin is blocked with exit 3 and the references named. |
+
+There is no explicit observation command in this contract. A header source is
+passive: a reading appears when qualifying gateway traffic occurs, and
+`provider inspect` reports the last reading. A plugin never makes tmax contact
+a provider.
+
+`usage source add` copies a validated manifest to
+`~/.tmax/usage-sources/<id>.toml`. It does not write provider configuration.
+Installation, replacement, and removal are bounded mutations; list, inspect,
+validate, and every report read are effect-free.
 
 ## Read behavior
 
@@ -93,6 +122,7 @@ kind. A gap is one of:
 | Cleared epoch | `{"kind":"cleared","at":INSTANT}` |
 | Eviction | `{"kind":"evicted","count":N}` |
 | Dropped write | `{"kind":"dropped","count":N}` |
+| Missing allowance evidence | `{"kind":"evidence_missing","count":N}` |
 | Restart loss | `{"kind":"restart","loss":"unknown"}` |
 | Outside coverage | `{"kind":"out_of_coverage","from":INSTANT|null,"to":INSTANT|null}` |
 
@@ -107,10 +137,10 @@ the requested start to `oldest`; a range that ends after the read instant report
 the uncovered tail.
 
 The `readings` object carries `state`, `reason_code`, its own `oldest`, `newest`,
-`retained_records`, `evicted`, `dropped`, `cleared_at`, `reportable`, and `gaps`.
-Its gaps contain reading evictions, reading drops, and reading out-of-coverage
-ranges; it does not repeat the ledger's restart or cleared gap because readings
-share the ledger epoch.
+`retained_records`, `evicted`, `dropped`, `evidence_missing`, `cleared_at`,
+`reportable`, and `gaps`. Its gaps contain reading evictions, reading drops,
+reading evidence gaps, and reading out-of-coverage ranges; it does not repeat the
+ledger's restart or cleared gap because readings share the ledger epoch.
 
 `data.disclosures` appears once per report and insight result:
 
@@ -121,6 +151,7 @@ share the ledger epoch.
 | `cost_basis` | Estimates are frozen reference prices at write time; subscription-backed records are labeled and their estimate is API-equivalent, not a billed amount. |
 | `probes` | Probe tokens are included in token totals but excluded from request, outcome, and duration counts. |
 | `excluded` | `["provider_reported_total_tokens","foreign_counter_names"]`. |
+| `usage_sources` | Plugin-sourced readings are local, user-installed, display-only evidence; they are not provider integration observations and never contribute tokens, cost, or requests. They are never subtracted from observed usage to derive a remaining allowance. Present whenever the result's evaluated evidence, including insight and refusal evidence, includes a plugin reading. |
 
 `data.totals` carries:
 
@@ -168,27 +199,31 @@ present. `data.omitted_rows` counts rows beyond the bound.
 
 `data.allowances` repeats dated allowance readings in the period as separate
 facts: `{provider, binding, window, basis, percent, counters, unit, observed_at,
-source, access_state, reset}`. `binding` is an opaque local handle for the observed
-authorization incarnation and generation; it contains no secret or upstream
-identity. Readings contain no computed remaining allowance and no subtraction from
-observed usage. `data.omitted_allowances` counts readings beyond the bound; the
-most recent readings are retained.
+source, source_kind, access_state, reset}`. `binding` is an
+opaque local handle for the observed authorization incarnation and generation;
+it contains no secret or upstream identity. `source_kind` is `integration` or
+`plugin`; a plugin `source` is the reserved `plugin:<id>@<version>`. Readings
+contain no computed remaining allowance and no subtraction from observed usage.
+`data.omitted_allowances` counts readings beyond the bound; the most recent
+readings are retained.
 
 `data.insights` appears for `usage insights` and contains only fired insights:
 `{rule, scope, claim, evidence, assumption, action, generated_at}`. `scope` names
 the period and the evaluated provider, model, target, binding, and window
-references the claim uses. `evidence` names the values behind the claim, the
-sample counts, and the coverage. `assumption` is null or a conditional statement
-the claim depends on. `action` is either `{operation, arguments}` naming an
-existing supported operation or `{operation: null, arguments: [], message}` naming
-external guidance.
+references the claim uses, and carries `source_kind` and `source` when
+the claim or assumption depends on a reading. `evidence` names the values behind
+the claim, the sample counts, the coverage, and the reading sources it used.
+`assumption` is null or a conditional statement the claim depends on. `action`
+is either `{operation, arguments}` naming an existing supported operation or
+`{operation: null, arguments: [], message}` naming external guidance.
 
 `data.refusals` appears for `usage insights` and contains `{rule, scope, reason}`
 for each evaluated scope that could not fire, including `below_threshold`. The
 refusal reason is the first failing condition in the rule's documented condition
 order. A `quota_pace` refusal reason of `coverage_gap` means a known coverage loss may
-fall inside the evaluated reading interval. A rule with no applicable scope is
-omitted from both arrays. Refusals are
+fall inside the evaluated reading interval. A refusal whose evidence includes a
+plugin reading carries that reading's `source_kind` and `source` in its
+scope. A rule with no applicable scope is omitted from both arrays. Refusals are
 bounded per result; the bound is documented, and retained refusals keep rule order
 then scope order, with `data.omitted_refusals` counting the rest. An empty insight
 list with refusals is a completed read, not a statement that usage is healthy.
@@ -207,6 +242,7 @@ list with refusals is a completed read, not a statement that usage is healthy.
 | Ledger rows | 200,000 | Usage record row cap. |
 | Reading rows | 100,000 | Allowance reading row cap. |
 | Page count | 32,768 | Maximum SQLite page count of the ledger file. |
+| `data.sources` | 64 | Installed usage source entries; `data.omitted_sources` counts the rest. |
 
 Each bound reports its omitted count where the result keeps a list. A read never
 prunes or rewrites the store.
@@ -241,10 +277,17 @@ tmax usage summary --since 2026-11-01T00:00:00Z --until 2026-11-08T00:00:00Z
 tmax usage breakdown --by provider --period 30d
 tmax usage breakdown --by requested --period 7d
 tmax usage insights --period 7d
+tmax usage source list
+tmax usage source inspect openkodo-credits
+tmax usage source validate ./openkodo-credits.toml
+tmax usage source add ./openkodo-credits.toml
 tmax usage clear --dry-run
 tmax usage clear
 ```
 
 Exit categories follow [shared results](../results/spec.md): 0 for a completed
 read or clear, 2 for invalid arguments, 3 for a blocked clear, and 4 for a failed
-clear. A read that reports unavailable coverage still exits 0.
+clear. A usage source command uses 0 for a completed read, validation, or
+install; 2 for an invalid command or manifest; 3 for a blocked install or
+removal; and 4 for a failed install or removal I/O operation. A read that reports
+unavailable coverage still exits 0.

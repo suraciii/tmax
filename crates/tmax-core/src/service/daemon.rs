@@ -333,6 +333,10 @@ impl Daemon {
                             revision: loaded.revision.clone(),
                             key,
                             metadata: metadata.clone(),
+                            usage_sources: Arc::new(crate::usage::source::UsageSources::load(
+                                &self.store,
+                                &loaded.config,
+                            )),
                         })
                     })
                 })
@@ -446,6 +450,10 @@ impl Daemon {
                 key,
                 client,
                 metadata,
+                usage_sources: Arc::new(crate::usage::source::UsageSources::load(
+                    &self.store,
+                    &current.config,
+                )),
             }));
         }
         self.loaded = Some((current.config, current.revision));

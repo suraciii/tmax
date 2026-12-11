@@ -13,7 +13,11 @@ impl Command {
         self.mutation
             && !matches!(
                 self.path,
-                "skill install" | "provider login-cancel" | "usage clear"
+                "skill install"
+                    | "provider login-cancel"
+                    | "usage clear"
+                    | "usage source add"
+                    | "usage source remove"
             )
     }
 }
@@ -898,6 +902,41 @@ const COMMANDS: &[Command] = &[
         path: "usage clear",
         min: 0,
         max: 0,
+        options: "",
+        mutation: true,
+    },
+    Command {
+        path: "usage source list",
+        min: 0,
+        max: 0,
+        options: "",
+        mutation: false,
+    },
+    Command {
+        path: "usage source inspect",
+        min: 1,
+        max: 1,
+        options: "",
+        mutation: false,
+    },
+    Command {
+        path: "usage source validate",
+        min: 1,
+        max: 1,
+        options: "",
+        mutation: false,
+    },
+    Command {
+        path: "usage source add",
+        min: 1,
+        max: 1,
+        options: "replace",
+        mutation: true,
+    },
+    Command {
+        path: "usage source remove",
+        min: 1,
+        max: 1,
         options: "",
         mutation: true,
     },

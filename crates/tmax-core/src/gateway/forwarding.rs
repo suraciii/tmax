@@ -495,6 +495,16 @@ pub(super) async fn forward(
         }
         match result {
             Ok(response) => {
+                if let Some(source) = snapshot.usage_sources.get(&choice.selection.provider) {
+                    flight.usage_extraction = source.extract(
+                        &choice.selection.provider,
+                        &choice.provider_identity,
+                        &choice.authorization_generation,
+                        response.status().as_u16(),
+                        response.headers(),
+                        Utc::now(),
+                    );
+                }
                 break (
                     response,
                     if status.is_some_and(|s| s < 400) {

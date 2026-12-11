@@ -56,6 +56,7 @@ pub struct Snapshot {
     pub key: Zeroizing<Vec<u8>>,
     pub client: reqwest::Client,
     pub metadata: Option<Arc<crate::catalog::Snapshot>>,
+    pub(crate) usage_sources: Arc<crate::usage::source::UsageSources>,
 }
 struct Admission {
     enabled: bool,
@@ -130,6 +131,7 @@ impl Runtime {
             finished: false,
             errors: Vec::new(),
             dispatch_attempts: 0,
+            usage_extraction: None,
         })
     }
     pub(super) fn log_error(&self, record: &mut Record, errors: &[ErrorDetail]) {
@@ -150,6 +152,7 @@ pub(super) struct Flight {
     /// Pricing resolves from the record's final destination, so a fallback is
     /// priced against what actually served the request.
     pub(super) pricing: Option<Arc<Snapshot>>,
+    pub(super) usage_extraction: Option<crate::usage::source::Extraction>,
     started: Instant,
     pub(super) cancel: watch::Receiver<bool>,
     pub(super) finished: bool,
@@ -223,6 +226,15 @@ impl Flight {
                 metadata: snapshot.metadata.as_deref(),
             }),
         )));
+        match self.usage_extraction.take() {
+            Some(crate::usage::source::Extraction::Reading(row)) => {
+                self.runtime.usage.capture(WriteJob::Reading(*row));
+            }
+            Some(crate::usage::source::Extraction::Missing) => {
+                self.runtime.usage.capture(WriteJob::ReadingEvidenceMissing);
+            }
+            None => {}
+        }
         self.runtime
             .admission
             .lock()

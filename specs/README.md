@@ -55,6 +55,10 @@ and the invariants it protects.
   retained allowance readings, usage reports, and evidence-bound insights;
   [design](usage-analytics/design.md) owns retention, privacy, and
   routing-feedback boundaries.
+  - [Usage sources](usage-analytics/sources/spec.md) — declarative
+    display-only usage sources for custom providers, their evidence extraction,
+    declaration, lifecycle, and provenance; [design](usage-analytics/sources/design.md)
+    owns the plugin, trust, and prior-art boundaries.
 
 Shared vocabulary lives in [CONTEXT.md](../CONTEXT.md). The executable and shared
 runtime implement management, configuration, native adapters, Web, and gateway

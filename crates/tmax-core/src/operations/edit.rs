@@ -86,6 +86,19 @@ pub fn is_edit(path: &str) -> bool {
             | "gateway remove"
     )
 }
+
+fn touches_usage_source(request: &Request) -> bool {
+    request.arguments.get("set").is_some_and(|values| {
+        values.chunks(2).any(|pair| {
+            pair.first()
+                .is_some_and(|field| field.starts_with("usage_source."))
+        })
+    }) || request
+        .arguments
+        .get("clear")
+        .is_some_and(|values| values.iter().any(|field| field == "usage_source"))
+}
+
 fn mutate(root: &mut Value, r: &Request) -> Result<(Json, Vec<(String, String)>)> {
     let path = r.command.join(" ");
     let mut renames = Vec::new();
@@ -333,6 +346,14 @@ pub async fn execute(store: &Store, r: &Request) -> Result<Json> {
         }
     }
     if r.dry_run {
+        if touches_usage_source(r)
+            && let Some(declaration) = candidate
+                .providers
+                .get(operand(r, 0)?)
+                .and_then(|provider| provider.usage_source.as_ref())
+        {
+            crate::usage::source::validate_declaration(store, declaration)?;
+        }
         let mut impact = impact(store, &candidate, &revision, old.as_ref()).await?;
         if path == "gateway key replace" {
             impact["rotation"] = key_rotation_impact(store, &candidate).await?;
@@ -480,7 +501,19 @@ pub async fn execute(store: &Store, r: &Request) -> Result<Json> {
     }
     document::move_renamed(&mut document, &renames)?;
     document::sync_table(document.as_table_mut(), Some(&before), &root)?;
-    let saved = match config::save(store, &revision, &document) {
+    let saved = match if touches_usage_source(r) {
+        let _configuration = store.lock("configuration")?;
+        if let Some(declaration) = candidate
+            .providers
+            .get(operand(r, 0)?)
+            .and_then(|provider| provider.usage_source.as_ref())
+        {
+            crate::usage::source::validate_declaration(store, declaration)?;
+        }
+        config::save_under_lock(store, &revision, &document)
+    } else {
+        config::save(store, &revision, &document)
+    } {
         Ok(revision) => revision,
         Err(error) => {
             if created.is_none() && data.get("credential").is_none() {

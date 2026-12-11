@@ -420,6 +420,25 @@ Dated provider quota or balance readings retained for display and insight. It is
 not the current quota observation, an eligibility fact, or a remaining balance.
 _Avoid_: Quota history as evidence, confirmed balance, current allowance
 
+**Usage source**:
+A qualified, versioned declaration that maps bounded provider evidence to
+one display-only allowance reading. It is not a provider integration and does
+not define an endpoint, authentication method, inference operation, model
+discovery, quota observation, or routing fact.
+_Avoid_: Provider integration, quota source, account provider
+
+**Usage source plugin**:
+A local, versioned, declarative manifest implementing a usage source for a
+custom provider. The initial contract contains no executable code, and neither
+the manifest nor tmax performs provider network I/O on its behalf.
+_Avoid_: Provider plugin, integration plugin, script, adapter
+
+**Usage source reading**:
+A dated allowance reading extracted by a usage source from a response tmax
+already received. It is display evidence, not a quota observation, gateway
+traffic, or a remaining balance.
+_Avoid_: Quota observation, usage observation, remaining quota
+
 **Effective price**:
 The price and source used to compute one cost estimate from observed usage. It is
 not a tariff schedule, a provider charge, or a settled price.

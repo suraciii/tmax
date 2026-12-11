@@ -540,6 +540,15 @@ ID-only resource, background, or WebSocket operation. Such capabilities must
 come from a separately qualified integration declaration, not a guessed path or
 an arbitrary extension of `custom`.
 
+A custom provider may additionally declare one [usage source
+plugin](../usage-analytics/sources/spec.md) for display-only provider-reported
+allowance evidence. That declaration supplies no inference operation,
+endpoint, authentication method, model discovery, quota observation,
+subscription fact, or routing input, and it cannot widen the finite creation
+surface above. It is not a new integration ID, and it does not qualify the
+custom service beyond the response-header evidence its manifest extracts; it
+performs no provider network I/O.
+
 Custom setup is a transport boundary, not a separate subscription product. A
 known product's client, entitlement, and billing restrictions still apply when
 its requests use `custom`; generic configuration must not erase them. A child
