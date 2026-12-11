@@ -7,6 +7,7 @@ pub(crate) mod insights;
 pub(crate) mod ledger;
 pub(crate) mod readings;
 pub(crate) mod report;
+pub(crate) mod source;
 
 use crate::{Error, Request, Result, storage::Store};
 use chrono::{DateTime, Datelike, Duration, Local, LocalResult, TimeZone, Utc};
@@ -64,6 +65,7 @@ pub(crate) struct ReadingRow {
 pub(crate) enum WriteJob {
     Usage(UsageRow),
     Reading(ReadingRow),
+    ReadingEvidenceMissing,
 }
 
 /// One resolved report period. `all` leaves `since` unset until coverage is read.
@@ -88,6 +90,9 @@ pub(crate) const DIMENSIONS: [&str; 8] = [
 
 pub(crate) async fn handle(store: &Store, r: &Request) -> Result<Value> {
     let path = r.command.join(" ");
+    if path.starts_with("usage source ") {
+        return source::handle(store, r);
+    }
     let period = resolve_period(r)?;
     match path.as_str() {
         "usage summary" => report::summary(store, &period),

@@ -421,7 +421,7 @@ fn usage_group_help_lists_every_leaf_with_its_scope_and_exits() {
     let group = tmax(&["usage", "--help"]);
     assert!(group.status.success());
     let group_help = String::from_utf8(group.stdout).unwrap();
-    for leaf in ["summary", "breakdown", "insights", "clear"] {
+    for leaf in ["summary", "breakdown", "insights", "clear", "source"] {
         assert!(group_help.contains(leaf), "{leaf}");
     }
     for args in [
@@ -429,6 +429,8 @@ fn usage_group_help_lists_every_leaf_with_its_scope_and_exits() {
         vec!["usage", "breakdown", "--help"],
         vec!["usage", "insights", "--help"],
         vec!["usage", "clear", "--help"],
+        vec!["usage", "source", "list", "--help"],
+        vec!["usage", "source", "validate", "--help"],
     ] {
         let output = tmax(&args);
         assert_eq!(output.status.code(), Some(0), "{args:?}");

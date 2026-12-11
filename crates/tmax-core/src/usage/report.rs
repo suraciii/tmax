@@ -80,6 +80,7 @@ pub(super) fn disclosures() -> Value {
         "cost_basis": "Cost estimates use effective reference prices frozen when each record was written; subscription-backed records are labeled, and their estimate is API-equivalent rather than a billed amount.",
         "probes": "Probe tokens are included in token totals but excluded from request, outcome, and duration counts.",
         "excluded": ["provider_reported_total_tokens", "foreign_counter_names"],
+        "usage_sources": "Plugin-sourced readings are local, user-installed, display-only evidence; they are not provider integration observations and never contribute tokens, cost, or requests.",
     })
 }
 
@@ -136,6 +137,7 @@ struct Counters {
     retained_records: i64,
     evicted: i64,
     dropped: i64,
+    evidence_missing: i64,
     cleared_at_ms: Option<i64>,
 }
 
@@ -147,6 +149,7 @@ impl Counters {
             "retained_records": self.retained_records,
             "evicted": self.evicted,
             "dropped": self.dropped,
+            "evidence_missing": self.evidence_missing,
             "cleared_at": optional_instant(self.cleared_at_ms),
         })
     }
@@ -158,6 +161,7 @@ impl Counters {
             "retained_records": Value::Null,
             "evicted": Value::Null,
             "dropped": Value::Null,
+            "evidence_missing": Value::Null,
             "cleared_at": Value::Null,
         })
     }
@@ -176,6 +180,9 @@ pub(super) enum Gap {
     Dropped {
         count: i64,
     },
+    EvidenceMissing {
+        count: i64,
+    },
     Restart,
     OutOfCoverage {
         from_ms: Option<i64>,
@@ -190,6 +197,7 @@ impl Gap {
             Self::Cleared { .. } => 0,
             Self::Evicted { .. } => 1,
             Self::Dropped { .. } => 2,
+            Self::EvidenceMissing { .. } => 2,
             Self::Restart => 3,
             Self::OutOfCoverage { .. } => 4,
         }
@@ -200,7 +208,10 @@ impl Gap {
         match self {
             Self::Cleared { at_ms } => at_ms,
             Self::OutOfCoverage { to_ms, .. } => to_ms.unwrap_or(i64::MAX),
-            Self::Evicted { .. } | Self::Dropped { .. } | Self::Restart => i64::MAX,
+            Self::Evicted { .. }
+            | Self::Dropped { .. }
+            | Self::EvidenceMissing { .. }
+            | Self::Restart => i64::MAX,
         }
     }
 
@@ -209,6 +220,9 @@ impl Gap {
             Self::Cleared { at_ms } => json!({"kind": "cleared", "at": instant(at_ms)}),
             Self::Evicted { count } => json!({"kind": "evicted", "count": count}),
             Self::Dropped { count } => json!({"kind": "dropped", "count": count}),
+            Self::EvidenceMissing { count } => {
+                json!({"kind": "evidence_missing", "count": count})
+            }
             Self::Restart => json!({"kind": "restart", "loss": "unknown"}),
             Self::OutOfCoverage { from_ms, to_ms } => json!({
                 "kind": "out_of_coverage",
@@ -224,7 +238,10 @@ impl Gap {
     pub(super) fn intersects(self, since_ms: i64, until_ms: i64) -> bool {
         match self {
             Self::Cleared { at_ms } => at_ms > since_ms,
-            Self::Evicted { .. } | Self::Dropped { .. } | Self::Restart => true,
+            Self::Evicted { .. }
+            | Self::Dropped { .. }
+            | Self::EvidenceMissing { .. }
+            | Self::Restart => true,
             Self::OutOfCoverage { from_ms, to_ms } => {
                 from_ms.unwrap_or(i64::MIN) < until_ms && to_ms.unwrap_or(i64::MAX) > since_ms
             }
@@ -399,6 +416,11 @@ impl Coverage {
         if readings.dropped > 0 {
             readings_gaps.push(Gap::Dropped {
                 count: readings.dropped,
+            });
+        }
+        if readings.evidence_missing > 0 {
+            readings_gaps.push(Gap::EvidenceMissing {
+                count: readings.evidence_missing,
             });
         }
         let readings_reportable = coverage_bounds(readings, requested, now_ms, &mut readings_gaps);
@@ -775,6 +797,7 @@ fn raw_coverage(conn: &Connection) -> Result<RawCoverage> {
         retained_records: ledger_retained,
         evicted: epoch.evicted,
         dropped: epoch.dropped,
+        evidence_missing: 0,
         cleared_at_ms: cleared_at,
     };
     let readings = Counters {
@@ -783,6 +806,7 @@ fn raw_coverage(conn: &Connection) -> Result<RawCoverage> {
         retained_records: readings_retained,
         evicted: epoch.readings_evicted,
         dropped: epoch.readings_dropped,
+        evidence_missing: epoch.readings_evidence_missing,
         cleared_at_ms: cleared_at,
     };
     Ok(RawCoverage {
@@ -1446,6 +1470,11 @@ fn model_costs(conn: &Connection, span: Option<Span>) -> Result<BTreeMap<String,
 }
 
 fn allowance_json(row: &ReadingRow) -> Value {
+    let source_kind = if row.source.starts_with("plugin:") {
+        "plugin"
+    } else {
+        "integration"
+    };
     json!({
         "provider": row.provider,
         "binding": row.binding,
@@ -1456,6 +1485,7 @@ fn allowance_json(row: &ReadingRow) -> Value {
         "unit": row.unit,
         "observed_at": instant(row.observed_at_ms),
         "source": row.source,
+        "source_kind": source_kind,
         "access_state": row.access_state,
         "reset": row.reset,
         "freshness": row.freshness,
@@ -3301,5 +3331,26 @@ mod tests {
             let after = std::fs::read(&path).expect("ledger bytes");
             assert_eq!(before, after, "a blocked clear deletes nothing");
         }
+    }
+
+    #[test]
+    fn plugin_readings_are_labeled_and_disclosed_without_a_second_total() {
+        let (_directory, store) = support::store();
+        let now = support::now_ms();
+        let mut reading = support::reading(now, "p", "credits", "credit", "0");
+        reading.percent = None;
+        reading.counters = Some(r#"{"remaining":"249999896","used":"14"}"#.into());
+        reading.unit = Some("micro-credit".into());
+        reading.source = "plugin:openkodo-credits@1.0.0".into();
+        reading.access_state = Some("unknown".into());
+        support::append(&store, Vec::new(), vec![reading]);
+        let data = summary(&store, &support::range(now - 60_000, now + 60_000)).unwrap();
+        let allowance = &data["allowances"][0];
+        assert_eq!(allowance["source_kind"], "plugin");
+        assert_eq!(allowance["source"], "plugin:openkodo-credits@1.0.0");
+        assert_eq!(allowance["counters"]["remaining"], "249999896");
+        assert!(data["disclosures"]["usage_sources"].is_string());
+        assert_eq!(data["totals"]["requests"], 0);
+        assert_eq!(data["costs"], json!([]));
     }
 }

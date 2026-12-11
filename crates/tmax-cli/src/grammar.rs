@@ -1208,6 +1208,49 @@ fn history_commands() -> Command {
 }
 
 fn usage_commands() -> Command {
+    let source = family(
+        "source",
+        "Manage local declarative usage source plugins for custom providers.",
+        Command::new("source")
+            .subcommand(leaf(
+                "list",
+                "List installed usage source plugins and referencing providers.",
+                "Effect-free local read. Reports each installed manifest's id, version, validity, and the providers whose saved configuration references it. Missing or invalid manifests remain visible; they are not silently omitted.\n\nExit: 0 when the read completes.\nExample: tmax usage source list",
+            ))
+            .subcommand(leaf(
+                "inspect",
+                "Inspect one installed usage source manifest.",
+                "Effect-free local read. Reports the manifest summary, window, basis, unit, validation state, installed path, and saved references. It never enables a provider or contacts a provider.\n\nExit: 0 when the read completes; 2 for an unknown or invalid manifest.\nExample: tmax usage source inspect openkodo-credits",
+            )
+            .arg(required_pos(1, "ID", "Installed usage source plugin ID.")))
+            .subcommand(leaf(
+                "validate",
+                "Validate one local usage source manifest without installing it.",
+                "Reads only the named regular file. Checks the schema, bounds, basis/extractor consistency, numeric field types, sensitive header names, and plugin ID/version shape. Performs no network, credential, or configuration change.\n\nExit: 0 when valid; 2 when invalid, naming the failing field.\nExample: tmax usage source validate ./openkodo-credits.toml",
+            )
+            .arg(required_pos(1, "PATH", "Path to one local manifest file.")))
+            .subcommand(mutation(
+                leaf(
+                    "add",
+                    "Install one validated usage source manifest.",
+                    "Copies the named regular file to ~/.tmax/usage-sources/<id>.toml after validation. An existing ID requires --replace and is refused while a provider references it. Installation never enables a provider implicitly. --dry-run validates without writing.\n\nExit: 0 when installed or planned; 2 for an invalid manifest; 3 when a referenced plugin blocks replacement; 4 for a filesystem failure.\nExample: tmax usage source add ./openkodo-credits.toml",
+                )
+                .arg(flag("replace", "Replace an unreferenced installed plugin with the same ID."))
+                .arg(required_pos(1, "PATH", "Path to one local manifest file.")),
+                true,
+                false,
+            ))
+            .subcommand(mutation(
+                leaf(
+                    "remove",
+                    "Remove one unreferenced installed usage source plugin.",
+                    "Deletes only the installed manifest file. A provider whose saved configuration references the plugin blocks removal and is named in the result. --dry-run reports the intended removal without deleting.\n\nExit: 0 when removed or planned; 2 for an unknown plugin; 3 when referenced; 4 for a filesystem failure.\nExample: tmax usage source remove openkodo-credits",
+                )
+                .arg(required_pos(1, "ID", "Installed usage source plugin ID.")),
+                true,
+                false,
+            )),
+    );
     let period = || {
         value("period", "PERIOD", "today (default), 7d, 30d, 90d, or all.")
             .value_parser(["today", "7d", "30d", "90d", "all"])
@@ -1275,7 +1318,8 @@ fn usage_commands() -> Command {
                 ),
                 true,
                 false,
-            )),
+            ))
+            .subcommand(source),
     )
 }
 
@@ -2032,5 +2076,42 @@ mod tests {
         );
         assert_eq!(format, OutputFormat::Json);
         assert_eq!(duplicate, Some("--non-interactive"));
+    }
+
+    #[test]
+    fn usage_source_commands_parse_paths_ids_and_replace() {
+        let root = command();
+        let matches = root
+            .clone()
+            .try_get_matches_from([
+                "tmax",
+                "usage",
+                "source",
+                "add",
+                "./openkodo-credits.toml",
+                "--replace",
+            ])
+            .unwrap();
+        let request = super::request(&root, &matches);
+        assert_eq!(
+            request.command,
+            vec!["usage".to_owned(), "source".to_owned(), "add".to_owned()]
+        );
+        assert_eq!(request.operands, vec!["./openkodo-credits.toml".to_owned()]);
+        assert_eq!(request.arguments["replace"], vec!["true".to_owned()]);
+        let matches = root
+            .clone()
+            .try_get_matches_from(["tmax", "usage", "source", "inspect", "openkodo-credits"])
+            .unwrap();
+        let request = super::request(&root, &matches);
+        assert_eq!(
+            request.command,
+            vec![
+                "usage".to_owned(),
+                "source".to_owned(),
+                "inspect".to_owned()
+            ]
+        );
+        assert_eq!(request.operands, vec!["openkodo-credits".to_owned()]);
     }
 }

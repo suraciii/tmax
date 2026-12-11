@@ -843,6 +843,63 @@ The [usage analytics contract](../specs/usage-analytics/spec.md) and the
 [usage commands](../specs/cli/usage/spec.md) own the complete result data, the
 documented row bounds, exit codes, and every refusal reason.
 
+### Usage source plugins for custom providers
+
+A custom provider can report an allowance in response headers instead of a
+separate quota API. A local, declarative usage source plugin maps a small set of
+numeric headers into a display-only allowance reading. It is not a provider
+integration: it adds no endpoint, inference operation, quota observation, or
+routing input, performs no network I/O, and never executes code.
+
+Create a manifest, for example `openkodo-credits.toml`:
+
+```toml
+schema = "tmax.usage-source/1"
+id = "openkodo-credits"
+version = "1.0.0"
+title = "OpenKodo credit headers"
+window = "credits"
+basis = "credit"
+unit = "micro-credit"
+
+[extract]
+remaining = { from = "header", name = "x-openkodo-credits-remaining-micros", type = "exact_decimal" }
+used = { from = "header", name = "x-openkodo-credits-used-micros", type = "exact_decimal" }
+```
+
+Validate and install it, then declare it on one custom provider:
+
+```sh
+tmax usage source validate ./openkodo-credits.toml
+tmax usage source add ./openkodo-credits.toml
+tmax provider update openkodo --set usage_source.plugin openkodo-credits --set usage_source.version 1.0.0
+tmax provider inspect openkodo
+tmax usage summary --period 7d
+```
+
+The next qualifying response through the gateway appends a reading with
+`source = "plugin:openkodo-credits@1.0.0"` and `source_kind = "plugin"`.
+Readings are deduplicated while the value set is unchanged, and stale response
+evidence never replaces a newer reading. Headers that are absent, malformed, or
+outside their numeric bounds create no reading and increment the separate
+`evidence_missing` reading gap; a failed write increments `dropped`.
+
+The initial contract supports one allowance window per plugin, the bases
+`credit`, `remaining_percent`, and `consumed_percent`, and numeric response
+headers only. It does not support token counters, credential-bearing usage
+endpoints, reset timestamps, or routing effects. Plugin readings are display
+evidence: `quota_pace` refuses them as `unverified_source`, and no quota guard,
+suspension, eligibility, admission, priority, failure, or input decision reads
+them. Plugin readings always use the reserved `plugin:` namespace.
+
+Other operations:
+
+```sh
+tmax usage source list
+tmax usage source inspect openkodo-credits
+tmax usage source remove openkodo-credits   # refused while a provider references it
+```
+
 ## Native login and logout boundaries
 
 Native sign-in and sign-out run through a qualified native command; they are not

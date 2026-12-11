@@ -12,6 +12,7 @@ pub(super) fn success_response(operation: &str, dry_run: bool, mut data: Value) 
         .as_deref()
         .unwrap_or(if dry_run { "dry_run_ready" } else { "ok" });
     let exit = match code {
+        "invalid_usage_source" => 2,
         "awaiting_native_reload" if matches!(operation, "agent apply" | "agent restore") => 0,
         "awaiting_native_reload"
         | "restart_required"

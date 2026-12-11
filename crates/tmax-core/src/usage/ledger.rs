@@ -242,6 +242,7 @@ fn reading_changed(conn: &Connection, row: &ReadingRow) -> Result<bool> {
     let mut statement = conn
         .prepare(
             "SELECT basis, percent, counters, unit, access_state, reset
+                    , observed_at_ms
              FROM allowance_reading
              WHERE binding = ?1 AND scope_window = ?2 AND source = ?3
              ORDER BY observed_at_ms DESC, id DESC LIMIT 1",
@@ -249,6 +250,7 @@ fn reading_changed(conn: &Connection, row: &ReadingRow) -> Result<bool> {
         .map_err(|_| unavailable())?;
     let last = statement.query_row(params![row.binding, row.window, row.source], |result| {
         Ok((
+            result.get::<_, i64>(6)?,
             result.get::<_, String>(0)?,
             result.get::<_, Option<String>>(1)?,
             result.get::<_, Option<String>>(2)?,
@@ -260,12 +262,17 @@ fn reading_changed(conn: &Connection, row: &ReadingRow) -> Result<bool> {
     match last {
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(true),
         Err(_) => Err(unavailable()),
-        Ok((basis, percent, counters, unit, access_state, reset)) => Ok(basis != row.basis
-            || percent != row.percent
-            || counters != row.counters
-            || unit != row.unit
-            || access_state != row.access_state
-            || reset != reset_json(&row.reset)),
+        Ok((observed_at_ms, basis, percent, counters, unit, access_state, reset)) => {
+            if observed_at_ms > row.observed_at_ms {
+                return Ok(false);
+            }
+            Ok(basis != row.basis
+                || percent != row.percent
+                || counters != row.counters
+                || unit != row.unit
+                || access_state != row.access_state
+                || reset != reset_json(&row.reset))
+        }
     }
 }
 
@@ -274,6 +281,7 @@ fn reset_json(reset: &serde_json::Value) -> String {
 }
 
 fn insert_reading(conn: &Connection, row: &ReadingRow) -> Result<()> {
+    let received_at_ms = row.received_at_ms.max(now_ms());
     conn.execute(
         "INSERT INTO allowance_reading(
            observed_at_ms, received_at_ms, provider, binding, scope_window, basis,
@@ -281,7 +289,7 @@ fn insert_reading(conn: &Connection, row: &ReadingRow) -> Result<()> {
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
         params![
             row.observed_at_ms,
-            row.received_at_ms,
+            received_at_ms,
             row.provider,
             row.binding,
             row.window,
@@ -353,7 +361,12 @@ fn prune(conn: &Connection) -> Result<Pruned> {
     Ok(evicted)
 }
 
-fn append_batch(conn: &mut Connection, jobs: &[WriteJob], extra_dropped: i64) -> Result<()> {
+fn append_batch(
+    conn: &mut Connection,
+    jobs: &[WriteJob],
+    extra_dropped: i64,
+    extra_readings_dropped: i64,
+) -> Result<()> {
     let transaction = conn.transaction().map_err(|_| unavailable())?;
     for job in jobs {
         match job {
@@ -363,12 +376,16 @@ fn append_batch(conn: &mut Connection, jobs: &[WriteJob], extra_dropped: i64) ->
                     insert_reading(&transaction, row)?;
                 }
             }
+            WriteJob::ReadingEvidenceMissing => {
+                bump_meta(&transaction, "readings_evidence_missing", 1)?;
+            }
         }
     }
     let evicted = prune(&transaction)?;
     bump_meta(&transaction, "evicted", evicted.usage)?;
     bump_meta(&transaction, "readings_evicted", evicted.readings)?;
     bump_meta(&transaction, "dropped", extra_dropped)?;
+    bump_meta(&transaction, "readings_dropped", extra_readings_dropped)?;
     transaction.commit().map_err(|_| unavailable())
 }
 
@@ -378,7 +395,7 @@ pub(crate) fn append_direct(store: &Store, jobs: &[WriteJob]) -> Result<()> {
     // Explicit probe and allowance-reading appends are auxiliary writers. They
     // must not touch the daemon writer's clean-shutdown marker.
     let mut conn = open_write(store)?;
-    append_batch(&mut conn, jobs, 0)
+    append_batch(&mut conn, jobs, 0, 0)
 }
 
 fn mark_open(conn: &Connection) {
@@ -397,30 +414,39 @@ pub(crate) struct UsageWriter {
     sender: Option<SyncSender<WriteJob>>,
     join: Option<JoinHandle<()>>,
     dropped: Arc<AtomicU64>,
+    dropped_readings: Arc<AtomicU64>,
 }
 
 impl UsageWriter {
     pub(crate) fn start(store: Store) -> Self {
         let (sender, receiver) = sync_channel(CHANNEL_CAPACITY);
         let dropped = Arc::new(AtomicU64::new(0));
+        let dropped_readings = Arc::new(AtomicU64::new(0));
         let counter = dropped.clone();
+        let reading_counter = dropped_readings.clone();
         let join = std::thread::Builder::new()
             .name("tmax-usage-ledger".into())
-            .spawn(move || writer_loop(store, receiver, counter))
+            .spawn(move || writer_loop(store, receiver, counter, reading_counter))
             .ok();
         Self {
             sender: Some(sender),
             join,
             dropped,
+            dropped_readings,
         }
     }
 
     /// Enqueue one capture without blocking and without failing the request.
     pub(crate) fn capture(&self, job: WriteJob) {
+        let reading = matches!(job, WriteJob::Reading(_) | WriteJob::ReadingEvidenceMissing);
         if let Some(sender) = &self.sender
             && sender.try_send(job).is_err()
         {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            if reading {
+                self.dropped_readings.fetch_add(1, Ordering::Relaxed);
+            } else {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -434,33 +460,49 @@ impl Drop for UsageWriter {
     }
 }
 
-fn writer_loop(store: Store, receiver: Receiver<WriteJob>, dropped: Arc<AtomicU64>) {
+fn writer_loop(
+    store: Store,
+    receiver: Receiver<WriteJob>,
+    dropped: Arc<AtomicU64>,
+    dropped_readings: Arc<AtomicU64>,
+) {
     let mut conn: Option<Connection> = None;
-    let mut pending_dropped = 0i64;
+    let mut pending_usage = 0i64;
+    let mut pending_readings = 0i64;
     loop {
         let first = match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
             Ok(job) => job,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 // Queue-full drops must become durable even when no later
                 // request arrives to trigger a flush.
-                let lost = dropped.swap(0, Ordering::Relaxed) as i64;
-                pending_dropped = pending_dropped.saturating_add(lost);
-                if pending_dropped == 0 {
+                pending_usage =
+                    pending_usage.saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
+                pending_readings = pending_readings
+                    .saturating_add(dropped_readings.swap(0, Ordering::Relaxed) as i64);
+                if pending_usage == 0 && pending_readings == 0 {
                     continue;
                 }
                 if conn.is_none() {
                     conn = open_write(&store).ok().inspect(mark_open);
                 }
                 if let Some(connection) = conn.as_mut() {
-                    let extra = std::mem::take(&mut pending_dropped);
-                    if append_batch(connection, &[], extra).is_err() {
-                        pending_dropped = pending_dropped.saturating_add(extra);
+                    let usage = std::mem::take(&mut pending_usage);
+                    let readings = std::mem::take(&mut pending_readings);
+                    if append_batch(connection, &[], usage, readings).is_err() {
+                        pending_usage = pending_usage.saturating_add(usage);
+                        pending_readings = pending_readings.saturating_add(readings);
                         conn = None;
                     }
                 }
                 continue;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                pending_usage =
+                    pending_usage.saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
+                pending_readings = pending_readings
+                    .saturating_add(dropped_readings.swap(0, Ordering::Relaxed) as i64);
+                break;
+            }
         };
         let mut batch = vec![first];
         for _ in 1..BATCH_LIMIT {
@@ -469,29 +511,45 @@ fn writer_loop(store: Store, receiver: Receiver<WriteJob>, dropped: Arc<AtomicU6
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        pending_dropped = pending_dropped.saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
+        pending_usage = pending_usage.saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
+        pending_readings =
+            pending_readings.saturating_add(dropped_readings.swap(0, Ordering::Relaxed) as i64);
         if conn.is_none() {
             conn = open_write(&store).ok().inspect(|conn| {
                 mark_open(conn);
             });
         }
-        let extra = std::mem::take(&mut pending_dropped);
+        let usage = std::mem::take(&mut pending_usage);
+        let readings = std::mem::take(&mut pending_readings);
+        let lost = batch
+            .iter()
+            .fold((0i64, 0i64), |(usage, readings), job| match job {
+                WriteJob::Usage(_) => (usage + 1, readings),
+                WriteJob::Reading(_) | WriteJob::ReadingEvidenceMissing => (usage, readings + 1),
+            });
         match conn.as_mut() {
             Some(connection) => {
-                if append_batch(connection, &batch, extra).is_err() {
-                    pending_dropped = pending_dropped.saturating_add(extra + batch.len() as i64);
+                if append_batch(connection, &batch, usage, readings).is_err() {
+                    pending_usage = pending_usage.saturating_add(usage).saturating_add(lost.0);
+                    pending_readings = pending_readings
+                        .saturating_add(readings)
+                        .saturating_add(lost.1);
                     conn = None;
                 }
             }
             None => {
-                pending_dropped = pending_dropped.saturating_add(extra + batch.len() as i64);
+                pending_usage = pending_usage.saturating_add(usage).saturating_add(lost.0);
+                pending_readings = pending_readings
+                    .saturating_add(readings)
+                    .saturating_add(lost.1);
             }
         }
     }
     if let Some(connection) = conn.as_mut() {
-        let extra = std::mem::take(&mut pending_dropped)
-            .saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
-        if append_batch(connection, &[], extra).is_ok() {
+        pending_usage = pending_usage.saturating_add(dropped.swap(0, Ordering::Relaxed) as i64);
+        pending_readings =
+            pending_readings.saturating_add(dropped_readings.swap(0, Ordering::Relaxed) as i64);
+        if append_batch(connection, &[], pending_usage, pending_readings).is_ok() {
             mark_closed(connection);
         }
     }
@@ -541,6 +599,7 @@ pub(crate) fn clear(conn: &mut Connection) -> Result<ClearCounts> {
     meta_set(&transaction, "dropped", "0")?;
     meta_set(&transaction, "readings_evicted", "0")?;
     meta_set(&transaction, "readings_dropped", "0")?;
+    meta_set(&transaction, "readings_evidence_missing", "0")?;
     meta_set(&transaction, "restart_gap", "0")?;
     meta_set(&transaction, "cleared_at_ms", &now_ms().to_string())?;
     transaction.commit().map_err(|_| unavailable())?;
@@ -553,6 +612,7 @@ pub(crate) struct Epoch {
     pub dropped: i64,
     pub readings_evicted: i64,
     pub readings_dropped: i64,
+    pub readings_evidence_missing: i64,
     pub cleared_at_ms: i64,
     pub restart_gap: bool,
 }
@@ -563,6 +623,7 @@ pub(crate) fn epoch(conn: &Connection) -> Epoch {
         dropped: meta_i64(conn, "dropped"),
         readings_evicted: meta_i64(conn, "readings_evicted"),
         readings_dropped: meta_i64(conn, "readings_dropped"),
+        readings_evidence_missing: meta_i64(conn, "readings_evidence_missing"),
         cleared_at_ms: meta_i64(conn, "cleared_at_ms"),
         restart_gap: meta_get(conn, "restart_gap").as_deref() == Some("1"),
     }
@@ -663,5 +724,52 @@ mod tests {
         let conn = open_read(&store).unwrap().expect("ledger");
         assert_eq!(meta_get(&conn, "open").as_deref(), None);
         assert!(!epoch(&conn).restart_gap);
+    }
+
+    #[test]
+    fn readings_dedupe_unchanged_values_and_drop_stale_candidates() {
+        let (_directory, store) = store();
+        let base = now_ms();
+        let mut changed = reading(base + 1_000);
+        changed.percent = Some("20.0".into());
+        append_direct(
+            &store,
+            &[
+                WriteJob::Reading(reading(base)),
+                WriteJob::Reading(reading(base)),
+                WriteJob::Reading(changed),
+            ],
+        )
+        .unwrap();
+        let mut stale = reading(base + 500);
+        stale.percent = Some("30.0".into());
+        append_direct(&store, &[WriteJob::Reading(stale)]).unwrap();
+        let conn = open_read(&store).unwrap().expect("ledger");
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM allowance_reading", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 2);
+    }
+
+    #[test]
+    fn evidence_missing_is_a_separate_reading_gap_and_resets_with_the_epoch() {
+        let (_directory, store) = store();
+        append_direct(&store, &[WriteJob::ReadingEvidenceMissing]).unwrap();
+        let mut conn = open_write(&store).unwrap();
+        assert_eq!(meta_i64(&conn, "readings_evidence_missing"), 1);
+        assert_eq!(meta_i64(&conn, "readings_dropped"), 0);
+        clear(&mut conn).unwrap();
+        assert_eq!(meta_i64(&conn, "readings_evidence_missing"), 0);
+    }
+
+    #[test]
+    fn reading_write_loss_uses_the_readings_dropped_counter() {
+        let (_directory, store) = store();
+        let mut conn = open_write(&store).unwrap();
+        append_batch(&mut conn, &[], 0, 3).unwrap();
+        assert_eq!(meta_i64(&conn, "readings_dropped"), 3);
+        assert_eq!(meta_i64(&conn, "dropped"), 0);
     }
 }

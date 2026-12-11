@@ -10,6 +10,9 @@ quota observations and candidate eligibility; [inputs](../model-routing/inputs/s
 owns routing input heads. [Configuration](../configuration/spec.md) owns saved
 settings and the local artifact boundary. The [CLI contract](../cli/spec.md)
 owns grammar and exits; [usage commands](../cli/usage/spec.md) own result data.
+The [usage sources contract](sources/spec.md) owns usage source plugins and the
+display-only readings they produce; those readings are retained under this
+document but never become quota observations or routing facts.
 Shared terms are defined in [CONTEXT.md](../../CONTEXT.md).
 
 This is a target contract, not an implementation claim. The
@@ -18,11 +21,13 @@ applicable.
 
 ## Scope
 
-The product computes usage analytics only from requests that passed through the
+The product computes the usage ledger only from requests that passed through the
 tmax gateway. Traffic sent by a native direct entry, another gateway, or an
 Agent's own session files is outside this coverage. The product must not read
 Agent session files, reconstruct conversations, or claim per-session, per-project,
-or per-turn cost.
+or per-turn cost. Provider allowance evidence may additionally arrive from quota
+observations or display-only usage source readings; it is reported separately
+from gateway usage and is not traffic coverage.
 
 A usage report is a dated projection over retained evidence. It is not a
 provider's account usage report, an official bill, a remaining quota, or a
@@ -87,10 +92,10 @@ numerical row or byte cap is fixed by this specification. Retention enforcement 
 a write or explicit clear operation; a read must not prune, rewrite, or mutate the
 ledger. A report states the actual retained range and any delayed enforcement.
 
-A report states the ledger's actual retained range and the eviction, dropped, and
-clear markers. An empty report means no retained records inside the stated
-coverage. It does not mean that no request ran, that a provider reported zero
-usage, or that a provider allowance is untouched.
+A report states the ledger's actual retained range and the eviction, dropped,
+evidence-missing, and clear markers. An empty report means no retained records
+inside the stated coverage. It does not mean that no request ran, that a
+provider reported zero usage, or that a provider allowance is untouched.
 
 An absent store means no usage was recorded yet. An unreadable, corrupt, or
 unsupported-version store means coverage is unavailable. Both must remain
@@ -116,9 +121,9 @@ counts, the resulting coverage, and the execution time.
 A concurrent write may commit records after the clear begins; those records
 remain. A report must never observe a partially deleted ledger.
 
-A successful clear starts a new coverage epoch. `evicted` and `dropped` counters
-reset at that epoch, and `cleared_at` names its start. A report states its epoch
-and must not imply that pre-clear coverage remains.
+A successful clear starts a new coverage epoch. `evicted`, `dropped`, and
+evidence-missing counters reset at that epoch, and `cleared_at` names its start.
+A report states its epoch and must not imply that pre-clear coverage remains.
 
 Clearing usage must not delete diagnostic request history, the error log,
 provider quota observations or their current heads, routing input heads, session
@@ -218,25 +223,38 @@ not. It is not a subscription charge, a renewal amount, or money actually spent.
 
 ## Allowance readings
 
-When a provider quota or balance observation is published, the product must retain
-a dated allowance reading for display and insight when the reading's identifying
-scope or values change. A reading contains the provider instance, an opaque local
-binding handle for the observed authorization incarnation and its generation
-without a secret or upstream identity, the observed scope or window identity, the
-observation source, the observation and receipt times, the display basis
-(`consumed_percent`, `remaining_percent`, `counters`, or `credit`), exact decimal
-percentage or counter values with their unit, the access state, the reset value
-with its qualified encoding, and the freshness at publication.
+When a quota observation is published or a usage source extracts a display-only
+reading, the product must retain a dated allowance reading for display and
+insight when the reading's identifying scope or values change. A reading
+contains the provider instance, an opaque local binding handle for the observed
+authorization incarnation and its generation without a secret or upstream
+identity, the observed scope or window identity, the source and source kind
+(`integration` or `plugin`), the observation and receipt times, the display
+basis (`consumed_percent`, `remaining_percent`, `counters`, or `credit`), exact
+decimal percentage or counter values with their unit, the access state, the
+reset value with its qualified encoding when present, and the freshness at
+retention.
 
 Change detection uses the provider binding handle, scope or window identity,
 source identity, basis, unit, exact values, access state, and reset value. An
-observation time alone does not create a reading. Failed attempts, unavailable
-facts, and unqualified values do not create readings.
+observation time alone does not create a reading. Failed
+attempts, unavailable facts, and unqualified values do not create readings.
 
-A reading is appended when the observation is published. Appending must not affect
-the observation's publication, applicability, or any routing state. A failed
-append increments a reading dropped count and appears as a reading coverage gap;
-it must not fail, delay, or repeat the observation.
+A usage source reading is display-only. It must never extend a quota
+observation's applicability, replace a quota head, or become routing, admission,
+priority, guard, suspension, failure, or input evidence. The [usage sources
+contract](sources/spec.md#readings) owns its extraction, dedupe, and ordering
+rules.
+
+A reading is appended when its source fact is published: a quota observation
+publication or a usage source extraction. Appending must not affect that fact's
+publication, applicability, or any routing state. A failed append increments a
+reading dropped count and appears as a reading coverage gap; it must not fail,
+delay, or repeat the source fact.
+
+A failed allowance extraction or normalization increments a separate
+evidence-missing count and appears as an evidence gap. It is not a write drop and
+must never be presented as retained evidence, a zero, or a missing value.
 
 Readings become eligible for eviction after 45 days and a documented finite row
 and byte bound. Eviction occurs on a write or explicit clear; the report states
@@ -253,8 +271,9 @@ admission, priority, guard, or failure evidence. No routing or eligibility
 operation may read the reading history.
 
 Two readings are comparable only when their provider binding handles and scope
-identities match. The product must not compare, subtract, or project across a
-changed binding or authorization generation.
+identities match, and their source identities match. The
+product must not compare, subtract, or project across a changed binding,
+authorization generation, source, or source version.
 
 ## Usage reports
 
@@ -306,6 +325,11 @@ Observed usage and allowance readings must remain separate facts. A report must
 not subtract observed usage from a reading, present a difference as remaining
 allowance, or add local usage to a provider-reported total.
 
+A report identifies a plugin-sourced reading's source kind and source identity
+and discloses that it is local, user-installed, display-only evidence, not a
+provider integration observation. Plugin readings never enter token totals,
+cost estimates, request counts, or remaining allowance.
+
 A report must distinguish a known zero from an unknown value and from an absent
 record. It must never render unknown as zero, omit it from the adjacent count, or
 describe an unobserved scope as zero usage.
@@ -340,8 +364,9 @@ or token counts estimated from text.
 
 An insight is a dated, scoped, deterministic statement derived from a report. Each
 insight contains: a stable rule ID; its scope and period; a claim with the values
-that produced it; the evidence, including coverage and sample counts; any
-assumption the claim depends on; and at most one suggested action.
+that produced it; the evidence, including coverage, sample counts, and the source
+kind and source identity of any reading the claim depends on; any assumption the
+claim depends on; and at most one suggested action.
 
 A rule that cannot fire reports a refusal with the rule ID, its evaluated scope,
 and one stable reason instead of a claim. A rule with no applicable scope is
@@ -367,7 +392,7 @@ Insights are recomputed for each report. No insight history is retained.
 
 | Rule | Fires when | Refusal reasons when evaluated |
 | --- | --- | --- |
-| `quota_pace` | At least two comparable readings of the same provider binding and window exist, the ledger covers their interval, the basis converts observed tokens to window share, the share moved by at least one percentage point, and a qualified reset exists. | `single_reading`, `binding_changed`, `window_before_coverage`, `coverage_gap`, `unknown_basis`, `low_usage`, `no_reset_clock`, `mixed_credits`, `below_threshold` |
+| `quota_pace` | At least two comparable readings of the same provider binding and window exist, the ledger covers their interval, the basis converts observed tokens to window share, the share moved by at least one percentage point, and a qualified reset exists. | `single_reading`, `unverified_source`, `binding_changed`, `window_before_coverage`, `coverage_gap`, `unknown_basis`, `low_usage`, `no_reset_clock`, `mixed_credits`, `below_threshold` |
 | `unpriced_usage` | At least five unpriced records or at least 10 percent of records are unpriced in the period. | `below_threshold` |
 | `failure_cluster` | At least five failed or rejected records share one stage and controlled reason code in the period. | `below_threshold` |
 | `cost_concentration` | Within one provider instance, at least 80 percent of records are priced, at least 20 are priced, and one target-and-model pair holds at least 50 percent of that provider's estimated cost. | `low_priced_share`, `low_samples`, `below_threshold` |
@@ -380,6 +405,10 @@ or allowance changes. It must not present a projected remaining token count, a
 provider limit, or a confirmed exhaustion. The `mixed_credits` refusal applies
 when the reading's basis is `credit` or its observation declares credit
 consumption.
+
+The `unverified_source` refusal applies when an evaluated reading comes from a
+user-installed usage source. Plugin readings are display evidence and are never
+compared with integration readings or used to derive a pace claim.
 
 A `latency_regression` evaluation has no baseline for `all` and reports
 `no_baseline`.
@@ -448,3 +477,6 @@ raw value is not sufficient redaction.
     refresh, or mutation; unavailable coverage is typed, not empty success.
 12. No usage record or report exposes request identity, content, credentials,
     upstream account identity, native session identity, or request bodies.
+13. A display-only usage source reading produces report facts only; no
+    quota observation, quota guard, suspension, eligibility, admission,
+    priority, failure counter, or input head reads it.

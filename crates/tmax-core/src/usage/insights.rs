@@ -481,11 +481,25 @@ fn quota_pace(
             .push(reading);
     }
     for ((provider, window), readings) in groups {
-        let base_scope = eval_scope(period, Some(&provider), None, Some(&window), None, None);
+        let mut base_scope = eval_scope(period, Some(&provider), None, Some(&window), None, None);
+        let plugin_source = readings
+            .iter()
+            .find(|reading| reading.source.starts_with("plugin:"))
+            .map(|reading| reading.source.clone());
+        if let Some(source) = &plugin_source {
+            base_scope["source"] = json!(source);
+            base_scope["source_kind"] = json!("plugin");
+        }
         if readings.len() < 2 {
             evaluation
                 .refusals
                 .push(refused("quota_pace", base_scope, "single_reading"));
+            continue;
+        }
+        if plugin_source.is_some() {
+            evaluation
+                .refusals
+                .push(refused("quota_pace", base_scope, "unverified_source"));
             continue;
         }
         let binding = &readings[0].binding;
@@ -1087,6 +1101,16 @@ mod tests {
         credit_second.reset = reset_value.clone();
         readings.push(credit_first);
         readings.push(credit_second);
+        let mut plugin_first = support::reading(at(1), "unverified", "w", "consumed_percent", "10");
+        plugin_first.source = "plugin:openkodo-credits@1.0.0".into();
+        let mut plugin_second =
+            support::reading(at(2), "unverified", "w", "consumed_percent", "20");
+        plugin_second.source = "plugin:openkodo-credits@1.0.0".into();
+        readings.push(plugin_first);
+        readings.push(plugin_second);
+        let mut one_plugin = support::reading(at(1), "one-plugin", "w", "consumed_percent", "10");
+        one_plugin.source = "plugin:openkodo-credits@1.0.0".into();
+        readings.push(one_plugin);
         support::append(&store, vec![support::client(base_ms)], readings);
         let period = support::range(
             (now - Duration::days(40)).timestamp_millis(),
@@ -1104,6 +1128,8 @@ mod tests {
             ("low", "low_usage"),
             ("noclock", "no_reset_clock"),
             ("credit", "mixed_credits"),
+            ("unverified", "unverified_source"),
+            ("one-plugin", "single_reading"),
         ] {
             assert_eq!(
                 refusal_reason(&data, "quota_pace", Some(provider)),

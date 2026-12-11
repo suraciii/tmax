@@ -696,6 +696,10 @@ Extra Usage settings, subscription add-on wallets, or budget/spending-cap contro
 for routing. A qualified API-balance observation remains valid availability
 evidence. The [availability boundaries](design.md) own the evidence and hold model.
 
+A display-only [usage source reading](../usage-analytics/sources/spec.md#readings)
+is not a quota observation. It never creates a hold, suspension, recovery check,
+eligibility change, or priority-rule input.
+
 ### Automatic quota suspension
 
 Source-qualified blocking quota evidence suspends the affected provider's

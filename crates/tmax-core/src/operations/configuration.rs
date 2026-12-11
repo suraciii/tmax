@@ -263,8 +263,43 @@ pub(super) async fn reset(store: &Store, r: &Request) -> Result<Value> {
 
 pub(super) fn validate(store: &Store, file: &config::LoadedFile) -> Result<Value> {
     crate::reasoning::validate_saved(store, &file.config)?;
+    let usage_sources = file
+        .config
+        .providers
+        .iter()
+        .filter_map(|(provider, value)| {
+            value
+                .usage_source
+                .as_ref()
+                .map(|declaration| (provider, declaration))
+        })
+        .map(|(provider, declaration)| {
+            let path = crate::usage::source::Source::checked_path(store, &declaration.plugin);
+            let (state, reason_code): (&str, Option<String>) = match path {
+                Err(error) => ("unavailable", Some(error.code)),
+                Ok(path) if !path.exists() => ("unavailable", Some("plugin_missing".into())),
+                Ok(path) => match crate::usage::source::Source::from_path(&path) {
+                    Ok(source)
+                        if source.id == declaration.plugin
+                            && source.version == declaration.version =>
+                    {
+                        ("configured", None)
+                    }
+                    Ok(_) => ("unavailable", Some("plugin_version_mismatch".into())),
+                    Err(error) => ("unavailable", Some(error.code)),
+                },
+            };
+            json!({
+                "provider": provider,
+                "plugin": declaration.plugin,
+                "version": declaration.version,
+                "state": state,
+                "reason_code": reason_code,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(
-        json!({"snapshot_state":if file.exists{"available"}else{"absent"},"valid":true,"revision":file.revision}),
+        json!({"snapshot_state":if file.exists{"available"}else{"absent"},"valid":true,"revision":file.revision,"usage_sources":usage_sources}),
     )
 }
 

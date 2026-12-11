@@ -311,10 +311,53 @@ pub(super) async fn provider_inspect(
     };
     quota_suspension["views"] = json!({"file":file_quota,"loaded":loaded_quota});
     let mut data = json!({"id":id,"source":if config.is_gateway_provider(id){"gateway"}else{"upstream"},"provider":p,"metadata":crate::catalog::effective(store,p,None)?,"endpoints":{"file":endpoint(config,&file.revision),"loaded":loaded_endpoint},"quota_guard":{"file":quota_guard(config,&file.revision),"loaded":loaded_quota_guard},"quota_suspension":quota_suspension,"identity":null,"upstream_authentication":"unverified","observations":observations,"failure_state":failure_state,"renewal":p.subscription.as_ref().and_then(|s|s.renewal_date),"via":match &p.auth{Some(Auth::Login{via,..})=>Some(via),_=>None}});
+    data["usage_source"] = match &loaded {
+        Ok(Some(loaded)) => usage_source_view(store, &loaded.file.config, id, "loaded"),
+        _ => usage_source_view(store, config, id, "file"),
+    };
     if config.is_gateway_provider(id) {
         data["delivery"] = crate::agent_integration::delivery(store, config).await?;
     }
     Ok(data)
+}
+
+fn usage_source_view(store: &Store, config: &Config, id: &str, view: &str) -> Value {
+    let Some(provider) = config.providers.get(id) else {
+        return json!({"view":view,"state":"absent","plugin":null,"version":null,"source":null,"reason_code":"provider_missing","last_reading":null});
+    };
+    let Some(declaration) = &provider.usage_source else {
+        return json!({"view":view,"state":"absent","plugin":null,"version":null,"source":null,"reason_code":null,"last_reading":crate::usage::source::latest_reading(store,id)});
+    };
+    let last_reading = crate::usage::source::latest_reading(store, id);
+    let path = match crate::usage::source::Source::checked_path(store, &declaration.plugin) {
+        Ok(path) => path,
+        Err(error) => {
+            return json!({"view":view,"state":"unavailable","plugin":declaration.plugin,"version":declaration.version,"source":null,"reason_code":error.code,"last_reading":last_reading});
+        }
+    };
+    if !path.exists() {
+        return json!({"view":view,"state":"unavailable","plugin":declaration.plugin,"version":declaration.version,"source":null,"reason_code":"plugin_missing","last_reading":last_reading});
+    }
+    match crate::usage::source::Source::from_path(&path) {
+        Ok(source) if source.id != declaration.plugin => json!({
+            "view":view,"state":"unavailable","plugin":declaration.plugin,"version":declaration.version,
+            "source":null,"reason_code":"plugin_id_mismatch","last_reading":last_reading
+        }),
+        Ok(source) if source.version != declaration.version => json!({
+            "view":view,"state":"unavailable","plugin":declaration.plugin,"version":declaration.version,
+            "source":source.identity(),"reason_code":"plugin_version_mismatch","last_reading":last_reading
+        }),
+        Ok(source) => json!({
+            "view":view,"state":"configured","plugin":source.id,"version":source.version,
+            "source":source.identity(),"reason_code":null,
+            "window":source.window,"basis":source.basis.as_str(),"unit":source.unit,
+            "last_reading":last_reading
+        }),
+        Err(error) => json!({
+            "view":view,"state":"unavailable","plugin":declaration.plugin,"version":declaration.version,
+            "source":null,"reason_code":error.code,"last_reading":last_reading
+        }),
+    }
 }
 
 pub(super) fn model_inspect(
@@ -474,6 +517,36 @@ mod tests {
             3600
         );
         assert_eq!(inspect["quota_guard"]["loaded"]["snapshot_state"], "absent");
+    }
+
+    #[tokio::test]
+    async fn provider_inspection_reports_a_configured_usage_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::at(directory.path().into());
+        let text = "version=2\n[providers.p]\nintegration='custom'\n[providers.p.endpoints]\nchat-completions='http://127.0.0.1:39999'\n[providers.p.usage_source]\nplugin='openkodo-credits'\nversion='1.0.0'\n";
+        store.write_raw("tmax.toml", text.as_bytes()).unwrap();
+        std::fs::create_dir_all(store.root.join("usage-sources")).unwrap();
+        std::fs::write(
+            store.root.join("usage-sources/openkodo-credits.toml"),
+            "schema='tmax.usage-source/1'\nid='openkodo-credits'\nversion='1.0.0'\nwindow='credits'\nbasis='credit'\nunit='micro-credit'\n[extract]\nremaining={from='header',name='x-remaining',type='exact_decimal'}\n",
+        )
+        .unwrap();
+        let file = config::load(&store).unwrap();
+        let request = Request {
+            command: vec!["provider".into(), "inspect".into()],
+            operands: vec!["p".into()],
+            arguments: Default::default(),
+            dry_run: false,
+            if_revision: None,
+        };
+        let inspect = provider_inspect(&store, &file, &request).await.unwrap();
+        assert_eq!(inspect["usage_source"]["state"], "configured");
+        assert_eq!(inspect["usage_source"]["view"], "file");
+        assert_eq!(
+            inspect["usage_source"]["source"],
+            "plugin:openkodo-credits@1.0.0"
+        );
+        assert!(inspect["usage_source"]["last_reading"].is_null());
     }
 
     #[tokio::test]

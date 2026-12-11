@@ -20,6 +20,11 @@ Desired-state operations accept `--dry-run` and optional `--if-revision REVISION
 This includes credential-reference changes, catalog apply, shared gateway-key
 replacement, and autostart intent. No preceding preview/authored document is required.
 
+`config validate` reports each provider `usage_source` declaration's external
+availability in `data.usage_sources` while its structural `valid` result stays
+true. A missing, invalid, or version-mismatched manifest is unavailable, not a
+syntax or type error, and does not block inference.
+
 Edits validate the complete candidate, preserve unrelated comments/fields/order,
 and activate the whole valid candidate when the service runs. Pending manual
 edits are part of that activation, not a per-field overlay. There is no file

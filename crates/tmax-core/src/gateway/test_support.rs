@@ -90,6 +90,7 @@ pub(super) fn test_snapshot(config: &Config, revision: &str) -> Snapshot {
         key: Zeroizing::new(b"test-local-key".to_vec()),
         client: crate::provider_integration::client(config).unwrap(),
         metadata: None,
+        usage_sources: Arc::new(crate::usage::source::UsageSources::default()),
     }
 }
 pub(super) fn publish(runtime: &Runtime, old: &Config, new: &Config, revision: &str) {
@@ -97,7 +98,50 @@ pub(super) fn publish(runtime: &Runtime, old: &Config, new: &Config, revision: &
     let mut authority = runtime.snapshot.write().unwrap();
     crate::inputs::activate(&runtime.store, new, revision).unwrap();
     runtime.activate_bindings(new, false).unwrap();
-    *authority = Some(Arc::new(test_snapshot(new, revision)));
+    let mut snapshot = test_snapshot(new, revision);
+    snapshot.usage_sources = Arc::new(crate::usage::source::UsageSources::load(
+        &runtime.store,
+        new,
+    ));
+    *authority = Some(Arc::new(snapshot));
+}
+
+/// Allowance readings of one isolated store after the runtime writer flushed.
+pub(super) fn readings(store: &Store) -> Vec<serde_json::Value> {
+    let Some(connection) = crate::usage::ledger::open_read(store).unwrap() else {
+        return Vec::new();
+    };
+    let mut statement = connection
+        .prepare(
+            "SELECT observed_at_ms, provider, binding, scope_window, basis, percent,
+                    counters, unit, source, access_state, reset, freshness
+             FROM allowance_reading ORDER BY id",
+        )
+        .unwrap();
+    let columns: Vec<String> = statement
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut rows = Vec::new();
+    let mut query = statement.query([]).unwrap();
+    while let Some(row) = query.next().unwrap() {
+        let mut values = serde_json::Map::new();
+        for (index, column) in columns.iter().enumerate() {
+            let value = match row.get_ref(index).unwrap() {
+                rusqlite::types::ValueRef::Null => serde_json::Value::Null,
+                rusqlite::types::ValueRef::Integer(number) => serde_json::json!(number),
+                rusqlite::types::ValueRef::Real(number) => serde_json::json!(number),
+                rusqlite::types::ValueRef::Text(text) => {
+                    serde_json::Value::String(String::from_utf8_lossy(text).into_owned())
+                }
+                rusqlite::types::ValueRef::Blob(_) => serde_json::Value::Null,
+            };
+            values.insert(column.clone(), value);
+        }
+        rows.push(serde_json::Value::Object(values));
+    }
+    rows
 }
 
 /// Ledger rows of one isolated store, read after the runtime writer has flushed.

@@ -1347,3 +1347,142 @@ async fn pre_admission_rejection_records_one_row_without_destination_evidence() 
     assert_eq!(row["cost_state"], "none");
     drop(temporary);
 }
+
+const OPENKODO_USAGE_SOURCE: &str = r#"
+schema = "tmax.usage-source/1"
+id = "openkodo-credits"
+version = "1.0.0"
+window = "credits"
+basis = "credit"
+unit = "micro-credit"
+
+[extract]
+remaining = { from = "header", name = "x-openkodo-credits-remaining-micros", type = "exact_decimal" }
+used = { from = "header", name = "x-openkodo-credits-used-micros", type = "exact_decimal" }
+"#;
+
+fn install_usage_source(runtime: &Runtime, config: &mut Config) {
+    config.providers.get_mut("p").unwrap().usage_source =
+        Some(crate::config::UsageSourceDeclaration {
+            plugin: "openkodo-credits".into(),
+            version: "1.0.0".into(),
+        });
+    let directory = runtime.store.root.join(crate::usage::source::DIRECTORY);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("openkodo-credits.toml"),
+        OPENKODO_USAGE_SOURCE,
+    )
+    .unwrap();
+}
+
+fn completion_body() -> Value {
+    json!({
+        "id": "c1",
+        "object": "chat.completion",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "ok"},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+    })
+}
+
+fn usage_source_request() -> axum::http::Request<Body> {
+    axum::http::Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("authorization", "Bearer test-local-key")
+        .header("user-agent", "pi (linux test; x64)")
+        .body(Body::from(
+            r#"{"model":"p/m","messages":[{"role":"user","content":"x"}]}"#,
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn usage_source_headers_create_one_display_reading_without_changing_forwarding() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = Router::new().fallback(move || async move {
+        (
+            StatusCode::OK,
+            [
+                ("x-openkodo-credits-remaining-micros", "249999896"),
+                ("x-openkodo-credits-used-micros", "14"),
+                ("x-upstream-test", "kept"),
+            ],
+            axum::Json(completion_body()),
+        )
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let (_temporary, runtime, initial) = fixture();
+    let mut config = initial.clone();
+    install_usage_source(&runtime, &mut config);
+    config
+        .providers
+        .get_mut("p")
+        .unwrap()
+        .endpoints
+        .insert("chat-completions".into(), format!("http://{address}/v1"));
+    publish(&runtime, &initial, &config, "usage-source");
+    runtime.open();
+    let response = forward(State(runtime.clone()), usage_source_request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-upstream-test"], "kept");
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["id"], "c1");
+    let store = runtime.store.clone();
+    drop(runtime);
+    let readings = crate::gateway::test_support::readings(&store);
+    assert_eq!(
+        readings.len(),
+        1,
+        "one reading per changed source value set"
+    );
+    let reading = &readings[0];
+    assert_eq!(reading["provider"], "p");
+    assert_eq!(reading["scope_window"], "credits");
+    assert_eq!(reading["basis"], "credit");
+    assert_eq!(reading["unit"], "micro-credit");
+    assert_eq!(reading["source"], "plugin:openkodo-credits@1.0.0");
+    let counters: Value =
+        serde_json::from_str(reading["counters"].as_str().expect("counters")).unwrap();
+    assert_eq!(counters["remaining"], "249999896");
+    assert_eq!(counters["used"], "14");
+    server.abort();
+}
+
+#[tokio::test]
+async fn usage_source_missing_headers_record_evidence_gap_without_a_reading() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = Router::new()
+        .fallback(move || async move { (StatusCode::OK, axum::Json(completion_body())) });
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let (_temporary, runtime, initial) = fixture();
+    let mut config = initial.clone();
+    install_usage_source(&runtime, &mut config);
+    config
+        .providers
+        .get_mut("p")
+        .unwrap()
+        .endpoints
+        .insert("chat-completions".into(), format!("http://{address}/v1"));
+    publish(&runtime, &initial, &config, "usage-source-missing");
+    runtime.open();
+    let response = forward(State(runtime.clone()), usage_source_request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    to_bytes(response.into_body(), 4096).await.unwrap();
+    let store = runtime.store.clone();
+    drop(runtime);
+    assert!(crate::gateway::test_support::readings(&store).is_empty());
+    let connection = crate::usage::ledger::open_read(&store).unwrap().unwrap();
+    assert_eq!(
+        crate::usage::ledger::meta_i64(&connection, "readings_evidence_missing"),
+        1
+    );
+    server.abort();
+}

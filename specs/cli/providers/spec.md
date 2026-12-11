@@ -209,9 +209,12 @@ entries, and bound sessions under
 | `quota_guard.max_observation_age_seconds` | Positive integer seconds; default `3600` when the policy table is enabled. |
 | `quota_guard` | Clear-only container; remove the policy. |
 | `conversions` | Clear-only container; remove every protocol conversion after impact checks. |
+| `usage_source.plugin` | Plugin ID installed under `~/.tmax/usage-sources`; valid only with `usage_source.version` and a `custom` integration. |
+| `usage_source.version` | Exact plugin version; a range is invalid. |
+| `usage_source` | Clear-only container; stop future usage-source readings without deleting retained readings or the installed manifest. |
 
 Clear also accepts `endpoints`, `overrides`, `subscription`, `subscription.charge`,
-`quota_guard`, and `conversions`. Clearing endpoints may combine with protocol operands to
+`quota_guard`, `conversions`, and `usage_source`. Clearing endpoints may combine with protocol operands to
 rebuild the table atomically; clearing conversions may combine with conversion
 operands in the same way. Subscription clear does not cancel upstream;
 charge clear makes price unknown. Refresh never rewrites these facts.
@@ -227,6 +230,8 @@ tmax provider update opencode-go --clear quota_guard
 tmax provider add custom-gateway --set integration custom --endpoint chat-completions https://gateway.example/openai/v1 --endpoint messages https://gateway.example/anthropic
 tmax provider update custom-gateway --endpoint responses https://gateway.example/responses/v1
 tmax provider update custom-gateway --clear-endpoint responses
+tmax provider update openkodo --set usage_source.plugin openkodo-credits --set usage_source.version 1.0.0
+tmax provider update openkodo --clear usage_source
 tmax provider add deepseek-known --set metadata deepseek
 tmax provider inspect deepseek-known
 ```
@@ -242,6 +247,17 @@ their supported protocol bases; there is no separate region selection.
 trigger reason/time, and expiry or an explicit unavailable state. The
 [routing policy](../../model-routing/spec.md#request-fallback-and-failure-priority-override)
 owns semantic state transitions. A manual reset never initiates an upstream probe.
+
+`provider inspect` also includes `usage_source` for every provider:
+`{view, state, plugin, version, reason_code, last_reading}`.
+`view` is `loaded` when an identified daemon supplies the view and `file`
+otherwise. State is `absent` when there is no declaration, `configured` when the
+installed manifest satisfies it, and `unavailable` with a typed reason when the
+manifest is missing, invalid, version-mismatched, or the provider is not a
+`custom` integration. A configured source does not claim that any reading
+exists. The [usage source
+contract](../../usage-analytics/sources/spec.md#declaration-and-lifecycle) owns
+declaration and availability semantics.
 
 ## Endpoint setup and resolution data
 

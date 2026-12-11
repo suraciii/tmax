@@ -261,6 +261,7 @@ pub fn gateway_provider(config: &Config) -> Option<Provider> {
         subscription: None,
         models,
         inputs: BTreeMap::new(),
+        usage_source: None,
         failure_policy: None,
         quota_guard: None,
     })
@@ -303,6 +304,8 @@ pub struct Provider {
     #[serde(default)]
     pub inputs: BTreeMap<String, InputDeclaration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_source: Option<UsageSourceDeclaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_policy: Option<FailurePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_guard: Option<QuotaGuard>,
@@ -319,10 +322,17 @@ impl Default for Provider {
             subscription: None,
             models: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            usage_source: None,
             failure_policy: None,
             quota_guard: None,
         }
     }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UsageSourceDeclaration {
+    pub plugin: String,
+    pub version: String,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -797,13 +807,25 @@ pub fn save(
     expected: &str,
     document: &toml_edit::DocumentMut,
 ) -> Result<String> {
+    let _lock = store.lock("configuration")?;
+    save_under_lock(store, expected, document)
+}
+
+/// Write the configuration while the caller holds the `configuration` lock.
+///
+/// Edit operations that must validate an external artifact and persist the
+/// declaration atomically use this variant; ordinary edits use [`save`].
+pub(crate) fn save_under_lock(
+    store: &crate::storage::Store,
+    expected: &str,
+    document: &toml_edit::DocumentMut,
+) -> Result<String> {
     let mut document = document.clone();
     normalize_gateway_names(&mut document)?;
     strip_gateway_provider(&mut document);
     let text = document.to_string();
     let config = parse(&text)?;
     crate::reasoning::validate_saved(store, &config)?;
-    let _lock = store.lock("configuration")?;
     guard(store, expected)?;
     crate::storage::atomic_write(&store.root.join("tmax.toml"), text.as_bytes())?;
     Ok(revision(text.as_bytes()))
@@ -914,6 +936,15 @@ fn validate_inner(config: &Config, allow_empty_aliases: bool) -> Result<()> {
             return Err(invalid(&format!(
                 "{base}.quota_guard.max_observation_age_seconds"
             )));
+        }
+        if let Some(source) = &p.usage_source {
+            let path = format!("{base}.usage_source");
+            if crate::provider_integration::integration_id(p)? != "custom"
+                || !crate::usage::source::valid_id(&source.plugin)
+                || !crate::usage::source::valid_version(&source.version)
+            {
+                return Err(invalid(&path));
+            }
         }
         let endpoints = crate::provider_integration::resolve(p).map_err(|error| {
             let field = format!("{base}.{}", error.field.as_deref().unwrap_or("endpoints"));
@@ -1892,5 +1923,31 @@ mod tests {
         // With a gateway configured the same empty entry is valid.
         let with_gateway = "version=2\n[gateway]\nlisten='127.0.0.1:17840'\nkey_ref='secret:gw'\n[agents.t]\nagent='pi'\nscope='/native/t'\n[agents.t.providers.relay]\nprovider='tmax'\n";
         assert!(parse(with_gateway).is_ok());
+    }
+
+    #[test]
+    fn usage_source_declaration_is_custom_only_and_versioned() {
+        let base = "version=2\n[providers.up]\nintegration='custom'\n[providers.up.endpoints]\nresponses='http://127.0.0.1:39999'\n";
+        let valid = format!(
+            "{base}[providers.up.usage_source]\nplugin='openkodo-credits'\nversion='1.0.0'\n"
+        );
+        assert_eq!(
+            parse(&valid).unwrap().providers["up"]
+                .usage_source
+                .as_ref()
+                .unwrap()
+                .plugin,
+            "openkodo-credits"
+        );
+        let wrong_version = valid.replace("1.0.0", "1");
+        assert_eq!(
+            parse(&wrong_version).unwrap_err().field.as_deref(),
+            Some("providers.up.usage_source")
+        );
+        let known = "version=2\n[providers.up]\nintegration='deepseek'\n[providers.up.usage_source]\nplugin='openkodo-credits'\nversion='1.0.0'\n";
+        assert_eq!(
+            parse(known).unwrap_err().field.as_deref(),
+            Some("providers.up.usage_source")
+        );
     }
 }
