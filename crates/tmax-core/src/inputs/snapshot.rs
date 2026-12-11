@@ -21,6 +21,10 @@ pub(crate) struct Snapshot<'a> {
     view: Option<View>,
     observations: Option<crate::observations::ObservationSnapshot>,
     error: Option<&'static str>,
+    /// Set only when reading the retained runtime state itself failed. Other
+    /// capture failures (a raced configuration, an unreadable file) leave the
+    /// stored state's own condition unknown rather than unreadable.
+    state_error: Option<&'static str>,
     metadata: Option<std::borrow::Cow<'a, crate::catalog::Snapshot>>,
 }
 impl<'a> Snapshot<'a> {
@@ -91,6 +95,7 @@ impl<'a> Snapshot<'a> {
                         crate::observations::snapshot_saved(store).ok()
                     },
                     error: None,
+                    state_error: None,
                     metadata,
                 })
             };
@@ -113,11 +118,31 @@ impl<'a> Snapshot<'a> {
                 "inputs_changed" => "inputs_changed",
                 _ => "storage_unavailable",
             }),
+            state_error: match error.code.as_str() {
+                "invalid_record" => Some("invalid_record"),
+                "storage_unavailable" => Some("storage_unavailable"),
+                _ => None,
+            },
             metadata: None,
         })
     }
     pub(crate) fn configuration_revision(&self) -> Option<&str> {
         self.view.as_ref()?.revision.as_deref()
+    }
+    /// Whether the retained routing state could be read for this evaluation.
+    /// An unreadable state is not a candidate fact: every candidate then has no
+    /// resolvable identity, so callers must report the state itself.
+    pub(crate) fn retained_state(&self) -> Value {
+        if self.view.is_some() {
+            return json!({"state":"available"});
+        }
+        if let Some(reason) = self.state_error {
+            return json!({"state":"unavailable","reason_code":reason});
+        }
+        match self.error {
+            Some(reason) => json!({"state":"absent","reason_code":reason}),
+            None => json!({"state":"absent","reason_code":"no_matching_view"}),
+        }
     }
     pub(crate) fn metadata_revision(&self) -> Option<&str> {
         self.metadata
