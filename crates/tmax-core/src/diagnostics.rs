@@ -682,6 +682,7 @@ pub fn safe_evidence(value: &Value) -> Value {
                     "continuation",
                     "availability_hold",
                     "quota_suspension",
+                    "retained_state",
                     "excluded_candidates",
                     "original_decision",
                     "decision",

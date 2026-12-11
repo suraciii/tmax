@@ -655,10 +655,12 @@ the explicit
 [request fallback policy](#request-fallback-and-failure-priority-override).
 
 Selection also reads the retained routing state. When that state itself cannot be
-read, no candidate has a resolvable provider identity or authorization; report the
-distinct unavailable result for the unreadable state with its storage reason
-instead of attributing the rejection to candidate identity, and record the state's
-availability in the selection evidence.
+read, no candidate has a resolvable provider identity or authorization. If the
+missing identity is the only candidate blocker, report the distinct unavailable
+result for the unreadable state with its storage reason instead of attributing the
+rejection to candidate identity, and record the state's availability in the
+selection evidence. A precise blocker that does not depend on the state stays
+authoritative.
 
 Local capacity shortage follows
 [local request admission](../product/spec.md#local-request-admission), not

@@ -74,13 +74,20 @@ async fn handle_impl(store: &Store, saved: Option<&Config>, request: &Request) -
     let loaded = argument(request, "state") == Some("loaded");
     // The daemon probe answers whether a loaded snapshot exists, not whether the
     // retained state can be read at all. Both make runtime facts unavailable.
-    let stored_error = read_runtime(store).err().map(|error| {
-        if error.code == "invalid_record" {
-            "invalid_record"
-        } else {
-            "storage_unavailable"
-        }
-    });
+    // Read-only inspection reads that state once and reuses it for the runtime
+    // view and the per-input details, so one result cannot mix two reads.
+    let (stored_runtime, stored_error) = match read_only.then(|| read_runtime(store)) {
+        Some(Ok(state)) => (Some(state), None),
+        Some(Err(error)) => (
+            None,
+            Some(if error.code == "invalid_record" {
+                "invalid_record"
+            } else {
+                "storage_unavailable"
+            }),
+        ),
+        None => (None, None),
+    };
     if read_only && loaded && loaded_info.is_none() {
         let reason = runtime_error.or_else(|| stored_error.map(str::to_owned));
         return Ok(
@@ -125,16 +132,9 @@ async fn handle_impl(store: &Store, saved: Option<&Config>, request: &Request) -
         .ok_or_else(|| Error::new("unresolved_reference", "Unknown provider"))?;
     let at = Utc::now();
     if action == "list" || action == "inspect" || action == "show" {
-        let (mut runtime, read_error) = match read_runtime(store) {
-            Ok(state) => (state, None),
-            Err(error) => (
-                Runtime::default(),
-                Some(if error.code == "invalid_record" {
-                    "invalid_record"
-                } else {
-                    "storage_unavailable"
-                }),
-            ),
+        let (mut runtime, read_error) = match stored_runtime {
+            Some(state) => (state, None),
+            None => (Runtime::default(), stored_error),
         };
         if !loaded && !view_matches(&runtime.saved.config, config) {
             runtime.saved = project_view(&runtime.saved, config);

@@ -1238,10 +1238,11 @@ configuration snapshot then fails its strict schema, and the whole state is
 treated as unreadable.
 
 `tmax provider input list PROVIDER` reports `runtime.snapshot_state` as
-`unavailable` with `reason_code` `invalid_record` (or `storage_unavailable`), and
-the gateway error log records the same reason code with `stage: selection`. The
-saved `tmax.toml` can still be valid; the failure is in retained state, not
-configuration.
+`unavailable` with `reason_code` `invalid_record` (or `storage_unavailable`). The
+gateway error log records the rejected request as `retained_state_unavailable` at
+`stage: selection`; the storage reason is part of that request's decision, which
+`tmax history inspect REQUEST` shows. The saved `tmax.toml` can still be valid;
+the failure is in retained state, not configuration.
 
 Restore routing by fixing or replacing that state file: remove the unrecognized
 field from `~/.tmax/routing-state.json` (keep a backup first), or put back a
