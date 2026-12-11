@@ -25,6 +25,27 @@ fn argument<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
         .and_then(|v| v.first())
         .map(String::as_str)
 }
+/// Runtime facts are unavailable when the daemon cannot be discovered *or* when
+/// the retained state it would read cannot be decoded; only the latter is a
+/// local read failure the caller can inspect.
+fn runtime_state_view(
+    runtime_error: Option<&str>,
+    stored_error: Option<&str>,
+    running: bool,
+    revision: Option<&str>,
+) -> Value {
+    json!({
+        "snapshot_state": if runtime_error.is_some() || stored_error.is_some() {
+            "unavailable"
+        } else if running {
+            "available"
+        } else {
+            "absent"
+        },
+        "configuration_revision": revision,
+        "reason_code": runtime_error.or(stored_error),
+    })
+}
 fn required<'a>(request: &'a Request, name: &str) -> Result<&'a str> {
     argument(request, name).ok_or_else(|| {
         Error::new("missing_argument", "Required input operand is missing").field(name)
@@ -51,12 +72,27 @@ async fn handle_impl(store: &Store, saved: Option<&Config>, request: &Request) -
     };
     let running = loaded_info.is_some();
     let loaded = argument(request, "state") == Some("loaded");
+    // The daemon probe answers whether a loaded snapshot exists, not whether the
+    // retained state can be read at all. Both make runtime facts unavailable.
+    let stored_error = read_runtime(store).err().map(|error| {
+        if error.code == "invalid_record" {
+            "invalid_record"
+        } else {
+            "storage_unavailable"
+        }
+    });
     if read_only && loaded && loaded_info.is_none() {
+        let reason = runtime_error.or_else(|| stored_error.map(str::to_owned));
         return Ok(
-            json!({"provider":provider,"state":"loaded","snapshot_state":if runtime_error.is_some(){"unavailable"}else{"absent"},"configuration_revision":null,"reason_code":runtime_error.as_deref().unwrap_or("no_loaded_snapshot")}),
+            json!({"provider":provider,"state":"loaded","snapshot_state":if reason.is_some(){"unavailable"}else{"absent"},"configuration_revision":null,"reason_code":reason.unwrap_or_else(||"no_loaded_snapshot".into())}),
         );
     }
-    let runtime_view = json!({"snapshot_state":if runtime_error.is_some(){"unavailable"}else if running{"available"}else{"absent"},"configuration_revision":loaded_info.as_ref().map(|file|&file.revision),"reason_code":runtime_error});
+    let runtime_view = runtime_state_view(
+        runtime_error.as_deref(),
+        stored_error,
+        running,
+        loaded_info.as_ref().map(|file| file.revision.as_str()),
+    );
     let saved_unavailable = saved.is_none();
     if saved_unavailable && (!loaded || !["list", "inspect", "show"].contains(&action)) {
         return Err(Error::new(
@@ -354,5 +390,21 @@ mod tests {
         assert!(result["proposed_data"].get("received_at").is_none());
         assert!(!store.root.join(STATE).exists());
         assert!(!store.root.join("locks").exists());
+    }
+    #[test]
+    fn runtime_state_names_an_unreadable_retained_state_not_a_running_daemon() {
+        let unreadable = runtime_state_view(None, Some("invalid_record"), true, Some("revision"));
+        assert_eq!(unreadable["snapshot_state"], "unavailable");
+        assert_eq!(unreadable["reason_code"], "invalid_record");
+        assert_eq!(unreadable["configuration_revision"], "revision");
+        let healthy = runtime_state_view(None, None, true, Some("revision"));
+        assert_eq!(healthy["snapshot_state"], "available");
+        assert!(healthy["reason_code"].is_null());
+        let stopped = runtime_state_view(None, None, false, None);
+        assert_eq!(stopped["snapshot_state"], "absent");
+        let undiscovered =
+            runtime_state_view(Some("daemon_identity_unavailable"), None, false, None);
+        assert_eq!(undiscovered["snapshot_state"], "unavailable");
+        assert_eq!(undiscovered["reason_code"], "daemon_identity_unavailable");
     }
 }

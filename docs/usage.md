@@ -1227,6 +1227,29 @@ delivery facts that are missing or outdated — for example after a format
 migration — are refreshed by an unchanged `tmax agent apply TARGET`, after which
 `agent inspect` and `provider inspect tmax` stop reporting `unknown`.
 
+### Unreadable retained routing state
+
+The gateway rejects a request at selection with HTTP 409 and
+`type: retained_state_unavailable` when `~/.tmax/routing-state.json` cannot be
+decoded. Provider identity and authorization live in that state, so no candidate
+can be selected or dispatched. A typical cause is a state file written by another
+tmax build that knows a configuration field this build does not: the stored
+configuration snapshot then fails its strict schema, and the whole state is
+treated as unreadable.
+
+`tmax provider input list PROVIDER` reports `runtime.snapshot_state` as
+`unavailable` with `reason_code` `invalid_record` (or `storage_unavailable`), and
+the gateway error log records the same reason code with `stage: selection`. The
+saved `tmax.toml` can still be valid; the failure is in retained state, not
+configuration.
+
+Restore routing by fixing or replacing that state file: remove the unrecognized
+field from `~/.tmax/routing-state.json` (keep a backup first), or put back a
+backup of the file. Do not simply delete it unless losing provider incarnations,
+retained observations, and suspension evidence is acceptable. Running an older
+build after a newer one has written state is the usual trigger, so keep the
+binary and the state directory in step.
+
 ### Reading failure history
 
 `failures` is the daemon's aggregated projection of retained requests under the

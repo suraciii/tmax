@@ -119,6 +119,16 @@ impl<'a> Snapshot<'a> {
     pub(crate) fn configuration_revision(&self) -> Option<&str> {
         self.view.as_ref()?.revision.as_deref()
     }
+    /// Whether the retained routing state could be read for this evaluation.
+    /// An unreadable state is not a candidate fact: every candidate then has no
+    /// resolvable identity, so callers must report the state itself.
+    pub(crate) fn retained_state(&self) -> Value {
+        match (self.view.is_some(), self.error) {
+            (true, _) => json!({"state":"available"}),
+            (false, Some(reason)) => json!({"state":"unavailable","reason_code":reason}),
+            (false, None) => json!({"state":"absent","reason_code":"no_matching_view"}),
+        }
+    }
     pub(crate) fn metadata_revision(&self) -> Option<&str> {
         self.metadata
             .as_ref()

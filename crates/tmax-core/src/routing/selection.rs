@@ -341,7 +341,7 @@ fn decision(
     } else {
         "highest_effective_priority"
     };
-    let evidence = json!({"public_id":id,"protocol":protocol,"at":exact_at.canonical(),"configuration_revision":snapshot.configuration_revision(),"metadata_revision":snapshot.metadata_revision(),
+    let evidence = json!({"public_id":id,"protocol":protocol,"at":exact_at.canonical(),"configuration_revision":snapshot.configuration_revision(),"metadata_revision":snapshot.metadata_revision(),"retained_state":snapshot.retained_state(),
         "priority_evaluations":evaluations,"excluded_candidates":excluded,"selection":selected,"selection_reason":reason});
     let selection = ranked
         .into_iter()
@@ -416,6 +416,19 @@ fn request_unavailable(evidence: &Value) -> Error {
     // A fixed model, or candidates with the same blocker, has a precise
     // rejection reason. Do not erase it before the gateway records history.
     // Different blockers cannot truthfully be reduced to one candidate's cause.
+    if evidence["retained_state"]["state"].as_str() == Some("unavailable") {
+        // No candidate has a resolvable identity because the retained view is
+        // unreadable, so a per-candidate identity reason would misname the cause.
+        let reason = evidence["retained_state"]["reason_code"]
+            .as_str()
+            .unwrap_or("storage_unavailable");
+        return Error::new(
+            "retained_state_unavailable",
+            &format!(
+                "Retained routing state is unreadable ({reason}); provider identity and authorization cannot be resolved. Inspect the local state before retrying"
+            ),
+        );
+    }
     if let Some(excluded) = evidence["excluded_candidates"].as_array()
         && !excluded.is_empty()
         && excluded
@@ -596,7 +609,10 @@ pub(crate) fn explain_loaded_effective(
 
 #[cfg(test)]
 mod tests {
-    use super::{Advice, explain_loaded_effective, explain_native, request_unavailable, select};
+    use super::{
+        Advice, explain_loaded_effective, explain_native, request_unavailable, select,
+        select_request,
+    };
     use crate::{
         config::{self, Config, Model, Provider},
         inputs,
@@ -765,6 +781,60 @@ mod tests {
         ]}));
         assert_eq!(held.code, "quota_guard");
         assert!(held.message.contains("2026-11-09T01:00:00Z"));
+    }
+
+    #[test]
+    fn unreadable_retained_state_is_not_reported_as_a_candidate_identity_failure() {
+        let unavailable = json!({
+            "retained_state":{"state":"unavailable","reason_code":"invalid_record"},
+            "excluded_candidates":[{"qualified_model":"p/m","reason_code":"identity_unavailable"}]
+        });
+        let error = request_unavailable(&unavailable);
+        assert_eq!(error.code, "retained_state_unavailable");
+        assert!(error.message.contains("invalid_record"));
+        // Absent or available state keeps the ordinary candidate cause.
+        for retained in [
+            json!({"state":"absent","reason_code":"no_matching_view"}),
+            json!({"state":"available"}),
+        ] {
+            let evidence = json!({
+                "retained_state": retained,
+                "excluded_candidates":[{"qualified_model":"p/m","reason_code":"identity_unavailable"}]
+            });
+            assert_eq!(request_unavailable(&evidence).code, "identity_unavailable");
+        }
+    }
+
+    #[test]
+    fn corrupt_retained_state_rejects_selection_before_reading_candidate_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::at(directory.path().join("state"));
+        let config = config::parse(
+            "version=2\n[providers.p]\nintegration='custom'\n[providers.p.endpoints]\nchat-completions='http://127.0.0.1:39999'\n[providers.p.models.m]\n[providers.p.auth]\nmethod='api-key'\nkey_ref='secret:test'\n[[model_aliases]]\nid='route'\nprotocols=['chat-completions']\ncandidates=['p/m']\n",
+        )
+        .unwrap();
+        store
+            .write_raw("tmax.toml", toml::to_string(&config).unwrap().as_bytes())
+            .unwrap();
+        inputs::reconcile(&store, &Config::empty(), &config, &[]).unwrap();
+        let revision = config::raw_revision(&store).unwrap();
+        inputs::activate(&store, &config, &revision).unwrap();
+        store.write_raw("routing-state.json", b"{invalid").unwrap();
+        let evidence =
+            explain_native(&store, &config, "route", "chat-completions", None, None).unwrap();
+        assert_eq!(evidence["retained_state"]["state"], "unavailable");
+        assert_eq!(evidence["retained_state"]["reason_code"], "invalid_record");
+        assert_eq!(evidence["configuration_revision"], serde_json::Value::Null);
+        let error = select_request(
+            &store,
+            &config,
+            "route",
+            "chat-completions",
+            chrono::Utc::now(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "retained_state_unavailable");
+        assert!(error.message.contains("invalid_record"));
     }
 
     #[test]

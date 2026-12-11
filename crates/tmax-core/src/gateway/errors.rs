@@ -95,6 +95,9 @@ pub(super) fn safe_message(code: &str) -> &'static str {
         "quota_state_unavailable" => {
             "Destination quota state is unavailable; inspect local request metadata"
         }
+        "retained_state_unavailable" => {
+            "Retained routing state is unreadable; provider identity and authorization cannot be resolved. Inspect the local tmax state before retrying"
+        }
         _ => "Request unavailable at the indicated stage; inspect local request metadata",
     }
 }

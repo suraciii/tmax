@@ -164,6 +164,11 @@ Loaded-state reads without a retrievable snapshot report absence or unavailabili
 explicitly rather than an empty list of declared inputs. Reads never require
 credentials, refresh a source, or start the service.
 
+An unreadable retained routing state is also `unavailable`, with its storage reason
+(`invalid_record` or `storage_unavailable`) even when the daemon is discoverable.
+The daemon probe answers whether a loaded snapshot exists; it must not report
+`available` runtime facts that the retained state cannot supply.
+
 | Operation | Command-specific `data` |
 | --- | --- |
 | Input list | `provider`, `state`, `snapshot_state`, UTC `at`, `inputs: InputSummary[]`; absent loaded state is explicit, not an empty declared-provider list. |

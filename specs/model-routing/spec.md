@@ -654,6 +654,12 @@ unconfigured model or instance. Request-level attempts after dispatch require
 the explicit
 [request fallback policy](#request-fallback-and-failure-priority-override).
 
+Selection also reads the retained routing state. When that state itself cannot be
+read, no candidate has a resolvable provider identity or authorization; report the
+distinct unavailable result for the unreadable state with its storage reason
+instead of attributing the rejection to candidate identity, and record the state's
+availability in the selection evidence.
+
 Local capacity shortage follows
 [local request admission](../product/spec.md#local-request-admission), not
 candidate failover or a wait for capacity. Connection and credential acquisition

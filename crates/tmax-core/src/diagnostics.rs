@@ -598,6 +598,7 @@ pub fn safe_evidence(value: &Value) -> Value {
                 | "upstream_effort"
                 | "priority_evaluations"
                 | "excluded_candidates"
+                | "retained_state"
                 | "availability_hold"
                 | "quota_suspension"
                 | "priority_used_for_ranking"

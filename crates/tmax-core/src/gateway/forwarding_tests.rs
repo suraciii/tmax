@@ -34,6 +34,38 @@ fn failure_accounting_keeps_a_qualified_denial_when_persistence_failed() {
 }
 
 #[tokio::test]
+async fn unreadable_retained_state_is_a_named_selection_rejection() {
+    let (_temporary, runtime, config) = fixture();
+    publish(&runtime, &config, &config, "unreadable-state");
+    runtime
+        .store
+        .write_raw("routing-state.json", b"{invalid")
+        .unwrap();
+    runtime.open();
+    let request = axum::http::Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("authorization", "Bearer test-local-key")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"model":"dynamic","messages":[{"role":"user","content":"hello"}]}"#,
+        ))
+        .unwrap();
+    let response = forward(State(runtime.clone()), request).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["type"], "retained_state_unavailable");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Retained routing state is unreadable")
+    );
+    assert!(body["error"]["request_id"].is_string());
+}
+
+#[tokio::test]
 async fn go_quota_inspection_waits_for_delayed_complete_json_and_replays_bytes() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
