@@ -576,6 +576,37 @@ test('a changed slot contract hides one surface without failing the plugin', asy
   assert.ok(warnings.some(message => message.includes('settings footer') && message.includes('slot declaration changed')))
 })
 
+test('a slot declared after load cannot throw out of its delayed registration', async () => {
+  const module = await moduleWith(inertReact())
+  const registrations = []
+  const warnings = []
+  let fail = false
+  let pending
+  applyContext(module, registrations, {}, {
+    logger: { warn(message) { warnings.push(message) } },
+    slots: {
+      inject(name, callback) {
+        // DSH calls this callback when the declaring package appears, which can
+        // be after the plugin loaded.
+        if (name === 'settings.models.footer') {
+          pending = callback
+          return () => {}
+        }
+        return callback()
+      },
+      register(options, component) {
+        if (fail) throw new Error('slot contract changed')
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  })
+  assert.equal(typeof pending, 'function')
+  fail = true
+  assert.doesNotThrow(() => pending())
+  assert.ok(warnings.some(message => message.includes('settings footer') && message.includes('slot contract changed')))
+})
+
 test('page styles keep the tab bar and anchored picker defined', () => {
   // The page's own stylesheet is the only source of layout; a selector that
   // disappears leaves the tab bar unstyled and the Harness picker unanchored.

@@ -3852,30 +3852,45 @@ window.__ModuleLoader__.load({
       // A DSH release can change one slot contract without breaking the rest.
       // Each surface registers through its own effect, so a renamed or removed
       // slot only hides that surface; the page and the other seats still load.
+      const seatFailure = (label, error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        try {
+          context.logger?.warn?.(`tmax: ${label} unavailable: ${message}`)
+        } catch {
+          // A logger that is itself unavailable must not fail the plugin.
+        }
+      }
       const registerSlot = (label, register) => {
         context.effect(() => {
           try {
             const dispose = register()
             return typeof dispose === 'function' ? dispose : () => {}
           } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            try {
-              context.logger?.warn?.(`tmax: ${label} unavailable: ${message}`)
-            } catch {
-              // A logger that is itself unavailable must not fail the plugin.
-            }
+            seatFailure(label, error)
             return () => {}
           }
         }, `tmax: ${label}`)
       }
-      registerSlot('sidebar entry', () => context.slots.inject('sidebar.panellist', () => context.slots.register({
+      // DSH runs the callback passed to `slots.inject` when the declaring
+      // package appears, which can be after this load. Guard the registration
+      // itself too: a slot whose contract changed must not throw from that
+      // later callback and surface as an unhandled client error.
+      const guardedRegister = (label, options, component) => () => {
+        try {
+          return context.slots.register(options, component)
+        } catch (error) {
+          seatFailure(label, error)
+          return () => {}
+        }
+      }
+      registerSlot('sidebar entry', () => context.slots.inject('sidebar.panellist', guardedRegister('sidebar entry', {
         name: 'sidebar.panellist',
         id: 'tmax',
         order: 20,
         label: () => t('panel'),
         locale: NS,
       }, TmaxIcon)))
-      registerSlot('page', () => context.slots.inject('main', () => context.slots.register({
+      registerSlot('page', () => context.slots.inject('main', guardedRegister('page', {
         name: 'main',
         key: 'tmax',
         locale: NS,
@@ -3883,13 +3898,13 @@ window.__ModuleLoader__.load({
       // Phase 3 seats. Each is one registration on a declared slot; `slots.inject`
       // simply waits when the declaring package is not in this composition.
       const seat = (component, extra) => props => h(component, { ...props, ...extra, t: props.t ?? t })
-      registerSlot('sidebar marker', () => context.slots.inject('sidebar.panellist.trailing', () => context.slots.register({
+      registerSlot('sidebar marker', () => context.slots.inject('sidebar.panellist.trailing', guardedRegister('sidebar marker', {
         name: 'sidebar.panellist.trailing',
         id: 'tmax',
         order: 20,
         locale: NS,
       }, seat(SidebarTrailingMarker))))
-      registerSlot('settings footer', () => context.slots.inject('settings.models.footer', () => context.slots.register({
+      registerSlot('settings footer', () => context.slots.inject('settings.models.footer', guardedRegister('settings footer', {
         name: 'settings.models.footer',
         id: 'tmax',
         order: 100,
@@ -3898,7 +3913,7 @@ window.__ModuleLoader__.load({
         openPage: () => openTmaxPage(context),
         hasLayout: () => hasTmaxPage(context),
       }))))
-      registerSlot('status tool card', () => context.slots.inject('tool.call.toolview', () => context.slots.register({
+      registerSlot('status tool card', () => context.slots.inject('tool.call.toolview', guardedRegister('status tool card', {
         name: 'tool.call.toolview',
         key: 'tmax_status',
         locale: NS,
