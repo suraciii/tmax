@@ -97,12 +97,11 @@ diagnostics, and retained request history stay in the CLI.
 Seats are narrow additions to DSH-owned pages. Each registers on a declared slot
 through the DSH slot service and appears only when the declaring DSH package is
 part of the running composition; a missing slot needs no page change. The client
-half declares the DSH client packages it injects:
-`@deepseek-ai/dsh-client-locale`, `@deepseek-ai/dsh-client-ui-sidebar`,
-`@deepseek-ai/dsh-client-ui-layout`, `@deepseek-ai/dsh-client-ui-conversation`,
-`@deepseek-ai/dsh-client-ui-settings-models`, and
-`@deepseek-ai/dsh-client-ui-tool`. A missing package simply leaves that seat
-unregistered; the plugin page and the other seats keep working.
+half injects only `@deepseek-ai/dsh-client-locale`, which owns the text service
+every surface uses; it does not declare the sidebar, layout, conversation,
+Settings, or tool packages that own the slots. A missing or renamed slot package
+simply leaves that seat unregistered; the plugin page and the other seats keep
+working.
 
 | Seat | Slot | Contract |
 | --- | --- | --- |
@@ -146,7 +145,7 @@ a model-facing tool: its output never enters a model turn.
 | `providers` | Every tmax provider with authentication, integration, quota state and kind, freshness, observation time, suspension, failure, and any provider error. Unknown quota stays unknown and is never zero. |
 | `routing` | Every projected model with selection, candidate count, selected count, exclusions, and any per-model error. |
 | `gateway` | Configured and ready state, listener, daemon discovery and reason, supervision, autostart facts, and shared-key state. |
-| `diagnostics` | Read-model source, generation time, revision, tmax version, history availability and reason, last inventory read time, last error, and every section error. |
+| `diagnostics` | Read-model source, generation time, revision, tmax version, history availability and reason, last inventory read time, last error, the optional DSH surfaces this load resolved, and every section error. |
 | `history` | One read-only `tmax history list` call: coverage, requested range, matched and omitted counts, and a bounded record listing. It shares the retained-history contract with the HTTP `history` route; an unavailable daemon or history is stated with its reason, never as an empty history and never as zero requests. |
 
 Rules:
@@ -548,7 +547,7 @@ row says otherwise; it is never a stand-in for zero or for an empty list.
 | `providers` | object | One `tmax` array holding every provider tmax lists: `id` and `name` strings, `enabled` (boolean or null), `authentication` (string or null), `source` (`upstream`, `gateway`, or null), `affectedTargets` (integer), `accountIdentity` (string or null), `subscription` (object or null), `integration` (string or null), `billing` (object), `suspension` (object), `failure` (object), and `error` (`{code, message}` or null). A provider's `billing` carries `reasonCode` and `lastAttempt` only when the listed attempt reported them (for example `unsupported_source` with `lastAttempt: unavailable`), so a provider with no supported source is distinct from one that was never observed. |
 | `catalog` | object | The model catalog. `state` is `available` only when the provider list and `model list` both answered, otherwise `unavailable`; `entriesState` is `available` or `unknown` (the target dossier); `default` is `{provider, model, protocol}` or null; `providers` is an array of `{id, name, source, integration, enabled, entry, entries, models, totalCount, joinedCount}`. `entries` is null when the target dossier is unavailable, otherwise an array of `{name, relayed, protocols}`; `entry` is the first matching entry name or null. Each model is `{id, kind, enabled, availability, protocols, publishedProtocols, declaredProtocols, joined, joinedProtocols, default}`; `declaredProtocols` is `null` when the source does not report it. `joined` and `joinedCount` are null when the target dossier is unknown, never false. A provider-list failure makes the whole catalog `unavailable` rather than empty; the `providers` section error carries that failure. `totalCount` is null when the model read failed. A model-list failure is a `catalog` section error, not an empty provider list. The `entry`, `entries`, `joined`, and `joinedCount` fields describe the configured DSH target only; the per-Harness controls derive membership from `harnesses`, not from these fields. |
 | `routing` | array | One row per projected model: `model`, `protocol`, `kind`, `continuity`, `availability` (string or null), `candidateCount` (integer or null), `selection` (`{qualifiedModel, provider, model, priority}` or null), `candidates` (array of `{qualifiedModel, priority, selected}`), `excluded` (array of `{qualifiedModel, reasonCode}`), and a typed `error` (`{code, message}` or null). |
-| `diagnostics` | object | `readModel` (`inventory`), `history` (`state` `available` or `unavailable`; `reasonCode` string or null), `lastProjectionAt` (string or null; the last inventory read time), and `lastError` (string or null). |
+| `diagnostics` | object | `readModel` (`inventory`), `history` (`state` `available` or `unavailable`; `reasonCode` string or null), `lastProjectionAt` (string or null; the last inventory read time), `lastError` (string or null), and `compatibility` (`surfaces`: `loader`, `credentials`, `tools`, and `entryParser`, each `available` or `unavailable`; `notes`: array of `{surface, code, message}` for each surface this load could not resolve). `compatibility` is evidence of the current load, not a claim about an untested DSH release. |
 
 Consumers:
 
@@ -613,12 +612,24 @@ Consumers:
 
 ## Compatibility
 
-- Verified baseline: DSH `0.2.3-alpha.2` and tmax `0.1.0`. The plugin declares
-  `engines.dsh` `>=0.2.3-alpha.2 <0.3.0`. The
+- Tested baseline: tmax `0.1.0` with DSH `0.2.3-alpha.2`, `0.2.3-alpha.3`, and
+  `0.3.0-rc.1`. The plugin declares `engines.dsh` `>=0.2.3-alpha.2` — a floor,
+  not a per-release ceiling, so a DSH release needs no tmax release merely to
+  pass the version check. The
   [DSH reference](../../../docs/agents/dsh.md#evidence-and-runtime-limits)
-  records the evidence and its limits. Only a tested version is qualified; a
-  declared engine range is not evidence. The home configuration tmax writes has a
-  separate, older source qualification in that reference.
+  records the evidence and its limits. A declared engine range is not evidence
+  that an untested release works; it only states the oldest release the plugin
+  claims. The home configuration tmax writes has a separate, older source
+  qualification in that reference.
+- No DSH Host service is required to activate. The page, seats, tool, skill, and
+  `/tmax` command each acquire their optional service through DSH's injection;
+  a renamed or removed service removes that surface without affecting the
+  others. A missing Loader tree or DSH package helper disables that helper, not
+  activation.
+- The read model reports `diagnostics.compatibility`: which optional DSH
+  surfaces resolved (`loader`, `credentials`, `tools`, `entryParser`) and a
+  typed note for each missing one. It is evidence of the current load, never a
+  claim about an untested release.
 - The read model is composed from the effect-free commands named in
   [Reads](#reads); no snapshot command is required. An older tmax whose
   inspection lacks the relayed-entry or native-capability fields is reported as
@@ -626,11 +637,14 @@ Consumers:
 - The Harness flow requires a tmax whose `agent inspect` reports the target
   revision, the applied target revision, and `unapplied`. An absent or unknown
   value renders as unknown, never as applied.
-- Seats require the DSH 0.2.3-alpha.2 client slot declarations named in
-  [Seats](#seats). The optional `/tmax` command requires the host `commands`
-  service; without it no command is registered and the page, seats, tools, and
-  routes are unaffected.
-- Another DSH version requires new evidence, not a changed version claim. A DSH
-  plugin API change may require an explicit port.
+- The page and seats target the DSH client slot declarations named in
+  [Seats](#seats). A changed slot contract hides that one surface; the page and
+  the other seats keep working. The optional `/tmax` command requires the host
+  `commands` service; without it no command is registered and the page, seats,
+  tools, and routes are unaffected.
+- A DSH release that changes a contract the plugin uses still requires an
+  explicit port. `just dsh-compat` boots the plugin against named DSH
+  executables and checks the client entry and `/_tmax/state`; a new DSH release
+  is checked there rather than by widening or narrowing the engine range.
 - The state contract composes tmax's existing reads. It must not add a tmax
   command, change CLI output, or become a tmax contract by being consumed.

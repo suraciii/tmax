@@ -229,7 +229,7 @@ function createDocumentStub() {
   }
 }
 
-function applyContext(module, registrations, services = {}) {
+function applyContext(module, registrations, services = {}, patch = {}) {
   const ctx = {
     effect(fn) { fn() },
     get(name) { return services[name] },
@@ -248,6 +248,7 @@ function applyContext(module, registrations, services = {}) {
         return () => {}
       },
     },
+    ...patch,
   }
   module.apply(ctx)
 }
@@ -546,6 +547,33 @@ test('client registers one first-level page and its locale namespace', async () 
   assert.equal(toolview.options.key, 'tmax_status')
   assert.equal(toolview.options.locale, STATE_NS)
   for (const entry of slots) assert.equal(typeof entry.component, 'function', `${entry.options.name} renders`)
+})
+
+test('a changed slot contract hides one surface without failing the plugin', async () => {
+  const module = await moduleWith(inertReact())
+  const registrations = []
+  const warnings = []
+  applyContext(module, registrations, {}, {
+    logger: { warn(message) { warnings.push(message) } },
+    slots: {
+      inject(name, fn) {
+        if (name === 'settings.models.footer') throw new Error('slot declaration changed')
+        fn()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  })
+  const names = registrations.filter(entry => entry.options !== undefined).map(entry => entry.options.name)
+  assert.deepEqual(names, [
+    'sidebar.panellist',
+    'main',
+    'sidebar.panellist.trailing',
+    'tool.call.toolview',
+  ])
+  assert.ok(warnings.some(message => message.includes('settings footer') && message.includes('slot declaration changed')))
 })
 
 test('page styles keep the tab bar and anchored picker defined', () => {

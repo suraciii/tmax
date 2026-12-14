@@ -102,6 +102,10 @@ test('the bundle declares the resources DSH resolves', () => {
   }
   assert.equal(manifest.dsh?.bundle?.patch, './dsh-plugin/cordis.patch.yml')
   assert.equal(manifest.dsh?.client?.platform, 'web')
+  // Only the text service is a hard client dependency. The packages that own
+  // the slots are discovered at runtime, so a renamed one hides a seat instead
+  // of keeping the whole client from loading.
+  assert.deepEqual(manifest.dsh?.client?.inject, ['@deepseek-ai/dsh-client-locale'])
   assert.ok(declared().includes('locale/en.json'), 'the English locale DSH reads for display text is declared')
 })
 

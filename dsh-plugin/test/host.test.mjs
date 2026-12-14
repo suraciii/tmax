@@ -578,6 +578,8 @@ function fakeContext({
   throwDuplicate = false,
   throwOnReplace = false,
   settingsUnavailable = false,
+  treeUnavailable = false,
+  modulesUnavailable = [],
   deferred = [],
 } = {}) {
   const state = {
@@ -645,6 +647,7 @@ function fakeContext({
     '@deepseek-ai/dsh-tools': { defineTool: definition => definition },
   }
   if (parserUnavailable === true) delete modules['@deepseek-ai/cordis-plugin-include']
+  for (const specifier of modulesUnavailable) delete modules[specifier]
   const credentialsService = {
     credentialRef(ref) {
       state.credentialRefCalls.push(ref)
@@ -700,7 +703,20 @@ function fakeContext({
   }
 
   const ctx = {
-    fiber: { entry: { parent: { tree: { import: async specifier => modules[specifier] } } } },
+    ...(treeUnavailable ? {} : {
+      fiber: {
+        entry: {
+          parent: {
+            tree: {
+              async import(specifier) {
+                if (!(specifier in modules)) throw new Error(`Cannot find package '${specifier}'`)
+                return modules[specifier]
+              },
+            },
+          },
+        },
+      },
+    }),
     logger: { info() {}, warn() {} },
     get(name) {
       return services[name]
@@ -1258,6 +1274,39 @@ test('a missing tmax CLI does not fail activation and is reported as a blocker',
   assert.equal(value.ok, false)
   assert.deepEqual(value.routes, [])
   assert.ok(value.errors.length > 0)
+})
+
+test('a DSH release without the tools helper loses the tool, not the page', async () => {
+  const home = await emptyHome()
+  const { ctx, state } = fakeContext({ modulesUnavailable: ['@deepseek-ai/dsh-tools'] })
+  await apply(ctx, { tmaxPath: '/definitely/missing/tmax', home, refreshSeconds: 3600 })
+  assert.deepEqual(state.tools, [], 'the tool is not registered without the helper')
+  const body = (await getJson(state, '/_tmax/state')).body
+  assert.equal(body.diagnostics.compatibility.surfaces.tools, 'unavailable')
+  assert.equal(body.diagnostics.compatibility.surfaces.credentials, 'available')
+  assert.ok(body.diagnostics.compatibility.notes.some(note =>
+    note.surface === 'tools' && note.code === 'dsh_package_unavailable'))
+  // The page's own routes do not depend on the tool helper.
+  assert.ok(state.httpRoutes.some(route => route.path === '/_tmax/state'))
+})
+
+test('a changed DSH Loader tree degrades package helpers, not activation', async () => {
+  const home = await emptyHome()
+  const { ctx, state } = fakeContext({ treeUnavailable: true })
+  await apply(ctx, { tmaxPath: '/definitely/missing/tmax', home, refreshSeconds: 3600 })
+  assert.ok(state.httpRoutes.some(route => route.path === '/_tmax/state'))
+  assert.deepEqual(state.tools, [])
+  const body = (await getJson(state, '/_tmax/state')).body
+  const compatibility = body.diagnostics.compatibility
+  assert.equal(compatibility.surfaces.loader, 'unavailable')
+  assert.equal(compatibility.surfaces.credentials, 'unavailable')
+  assert.equal(compatibility.surfaces.tools, 'unavailable')
+  assert.equal(compatibility.surfaces.entryParser, 'unavailable')
+  assert.ok(compatibility.notes.some(note =>
+    note.surface === 'loader' && note.code === 'dsh_loader_unavailable'))
+  // Without DSH's entry-list parser the applied providers cannot be read, so
+  // ownership is unknown rather than guessed from the document's text.
+  assert.equal(body.ownership.owner, 'unknown')
 })
 
 test('a gateway status failure leaves gateway facts unknown without erasing routes', async () => {
@@ -2099,7 +2148,9 @@ test('the inventory module composes a projection-shaped object', async () => {
 test('the module exports the DSH plugin contract', async () => {
   const module = await import('../index.js')
   assert.equal(module.name, 'tmax')
-  assert.deepEqual(module.inject, ['llm', 'settings', 'credentials'])
+  // No DSH service gates activation: every service is acquired optionally, so
+  // a release that renames one cannot keep the page from loading.
+  assert.equal(module.inject, undefined)
   assert.equal(typeof module.apply, 'function')
 })
 

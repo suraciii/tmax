@@ -8,6 +8,7 @@
 // No credential value ever enters this module, and no GET observes a provider.
 import { createActionService } from './host/actions.js'
 import { CONNECT_TIMEOUT_MS, readEnvelope, resolveHome, usableBaseUrl, usableCredentialRef } from './host/cli.js'
+import { compatibilitySection, resolveHostSupport } from './host/compat.js'
 import { createHistoryService, HISTORY_READ_TIMEOUT_MS } from './host/history.js'
 import { readInventory, resolveTarget } from './host/inventory.js'
 import {
@@ -20,7 +21,10 @@ import { createRoutes, deriveBlockers } from './host/routes.js'
 import { createSnapshotService } from './host/snapshot.js'
 
 export const name = 'tmax'
-export const inject = ['llm', 'settings', 'credentials']
+// No DSH service is required to activate: the page's facts come from the tmax
+// executable and every DSH service below is acquired optionally. A release that
+// renames `llm`, `settings`, or `credentials` therefore cannot keep the page
+// from loading; the affected section reports the missing surface instead.
 
 // ---------------------------------------------------------------------------
 // `/tmax` read command.
@@ -281,14 +285,22 @@ export function formatTmaxDiagnostics(state) {
   const diagnostics = commandObject(source.diagnostics)
   const history = commandObject(diagnostics.history)
   const errors = commandRows(source.errors)
+  const compatibility = commandObject(diagnostics.compatibility)
+  const surfaces = commandObject(compatibility.surfaces)
+  const surfaceNames = ['loader', 'credentials', 'tools', 'entryParser']
   const lines = [
     `read model: ${commandCell(diagnostics.readModel, 'unknown')}`,
     `generated: ${commandCell(source.generatedAt, 'not reported')}; revision: ${commandCell(source.configurationRevision, 'not reported')}; tmax version: ${commandCell(source.tmaxVersion, 'not reported')}`,
     `history: ${commandCell(history.state, 'unavailable')}${typeof history.reasonCode === 'string' && history.reasonCode !== '' ? ` (${commandText(history.reasonCode)})` : ''}`,
     `last inventory read at: ${commandCell(diagnostics.lastProjectionAt, 'not reported')}`,
     `last error: ${commandCell(diagnostics.lastError, 'none reported')}`,
-    `errors: ${errors.length}`,
+    `compatibility: ${surfaceNames.map(name => `${name} ${commandCell(surfaces[name], 'unknown')}`).join('; ')}`,
   ]
+  for (const note of commandRows(compatibility.notes).slice(0, COMMAND_ERROR_LIMIT)) {
+    const row = commandObject(note)
+    lines.push(`  - compatibility/${commandCell(row.surface, 'unknown')}/${commandCell(row.code, 'unknown')}: ${commandCell(row.message, 'not reported')}`)
+  }
+  lines.push(`errors: ${errors.length}`)
   for (const error of errors.slice(0, COMMAND_ERROR_LIMIT)) {
     const row = commandObject(error)
     lines.push(`  - ${commandCell(row.section, 'unknown')}/${commandCell(row.code, 'unknown')}: ${commandCell(row.message, 'not reported')}`)
@@ -379,24 +391,13 @@ export function formatTmaxSection(subcommand, state, { blockers = [] } = {}) {
 }
 
 export async function apply(ctx, config = {}) {
-  const tree = ctx.fiber.entry?.parent.tree
-  if (tree === undefined) throw new Error('tmax requires a DSH Loader entry')
-
-  // Routes are DSH's own, so the page needs neither an LLM adapter nor the
-  // pi-ai packages: only the credential service and the tool registry remain.
-  const [credentials, toolsModule] = await Promise.all([
-    tree.import('@deepseek-ai/dsh-credentials'),
-    tree.import('@deepseek-ai/dsh-tools'),
-  ])
-  // DSH's own entry-list parser reads the profile settings structurally. When
-  // this composition does not expose it, ownership is reported as unreadable
-  // rather than guessed from the document's text.
-  let parseEntryYaml
-  try {
-    ;({ parseEntryYaml } = await tree.import('@deepseek-ai/cordis-plugin-include'))
-  } catch {
-    parseEntryYaml = undefined
-  }
+  // Routes are DSH's own, so the page needs no LLM adapter. The remaining DSH
+  // helpers are optional: resolve each one independently and keep what this
+  // release still provides (see `host/compat.js`).
+  const support = await resolveHostSupport(ctx)
+  const credentials = support.credentials
+  const toolsModule = support.tools
+  const parseEntryYaml = support.parseEntryYaml
   const log = message => ctx.logger?.warn?.(`tmax: ${message}`)
   /** The protocols the qualified DSH adapter serves. */
   const DSH_PROTOCOLS = new Set(['chat-completions', 'responses', 'messages'])
@@ -418,6 +419,7 @@ export async function apply(ctx, config = {}) {
     getOwnership,
     getRouteBlockers: () => skippedBlockers,
     getLiveNames: () => liveProviderIds(ctx),
+    getCompatibility: () => support,
   })
 
   /** Teardown: stop timers and release routes exactly once. */
@@ -535,21 +537,25 @@ export async function apply(ctx, config = {}) {
         })
         continue
       }
-      // The DSH credentials service throws for a reference outside its grammar.
+      // The DSH credentials helper throws for a reference outside its grammar.
       // A stale or malformed reference is reported against that route alone; it
-      // must never hide every other route.
-      try {
-        const apiKeyEnv = credentials.credentialRef(credentialRef)
-        if (typeof apiKeyEnv !== 'string' || apiKeyEnv === '') throw new Error('empty reference')
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        log(`route "${providerName}" declares an unusable credential reference (${detail})`)
-        skipped.push({
-          code: 'route_credential_invalid',
-          message: `Route "${providerName}" declares a credential reference DSH cannot use; ${applyHint} to regenerate it`,
-          route: route.name,
-          models: modelIds,
-        })
+      // must never hide every other route. When a DSH release no longer exports
+      // the helper, validation is skipped: the route stays visible and DSH's own
+      // credential service decides at use time.
+      if (typeof credentials?.credentialRef === 'function') {
+        try {
+          const apiKeyEnv = credentials.credentialRef(credentialRef)
+          if (typeof apiKeyEnv !== 'string' || apiKeyEnv === '') throw new Error('empty reference')
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          log(`route "${providerName}" declares an unusable credential reference (${detail})`)
+          skipped.push({
+            code: 'route_credential_invalid',
+            message: `Route "${providerName}" declares a credential reference DSH cannot use; ${applyHint} to regenerate it`,
+            route: route.name,
+            models: modelIds,
+          })
+        }
       }
     }
     return { skipped }
@@ -704,37 +710,41 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  ctx.inject(['tools'], toolsCtx => {
-    toolsCtx.effect(() => toolsCtx.tools.register(toolsModule.defineTool({
-      name: 'tmax_status',
-      description: 'Read tmax model-access state: target, route ownership, gateway readiness, every provider (including unknown quota), routing explanations, diagnostics, and blockers. Reads the host state, composing effect-free tmax reads on a cache miss; it never contacts a provider or refreshes observations.',
-      parameters: {},
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-      },
-      async execute() {
-        try {
-          return compactStatus(await snapshot.state())
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          return {
-            ok: false,
-            target: null,
-            ownership: null,
-            gateway: null,
-            routes: [],
-            providers: { tmax: [] },
-            routing: [],
-            diagnostics: { history: { state: 'unavailable', reasonCode: 'tmax_unavailable' }, lastProjectionAt: null, lastError: message, readModel: 'inventory' },
-            errors: [{ section: 'projection', code: 'tmax_unavailable', message }],
-            blockers: [{ source: 'section', code: 'tmax_unavailable', message }],
+  if (typeof toolsModule?.defineTool === 'function') {
+    ctx.inject(['tools'], toolsCtx => {
+      toolsCtx.effect(() => toolsCtx.tools.register(toolsModule.defineTool({
+        name: 'tmax_status',
+        description: 'Read tmax model-access state: target, route ownership, gateway readiness, every provider (including unknown quota), routing explanations, diagnostics, and blockers. Reads the host state, composing effect-free tmax reads on a cache miss; it never contacts a provider or refreshes observations.',
+        parameters: {},
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+        },
+        async execute() {
+          try {
+            return compactStatus(await snapshot.state())
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            return {
+              ok: false,
+              target: null,
+              ownership: null,
+              gateway: null,
+              routes: [],
+              providers: { tmax: [] },
+              routing: [],
+              diagnostics: { history: { state: 'unavailable', reasonCode: 'tmax_unavailable' }, lastProjectionAt: null, lastError: message, readModel: 'inventory' },
+              errors: [{ section: 'projection', code: 'tmax_unavailable', message }],
+              blockers: [{ source: 'section', code: 'tmax_unavailable', message }],
+            }
           }
-        }
-      },
-      presentCall: () => ({ card: 'generic', title: 'tmax status', kind: 'read', rawInput: {} }),
-    })), 'tmax: status tool')
-  })
+        },
+        presentCall: () => ({ card: 'generic', title: 'tmax status', kind: 'read', rawInput: {} }),
+      })), 'tmax: status tool')
+    })
+  } else {
+    log('the DSH tools helper is unavailable; the tmax_status tool is not registered')
+  }
 
   ctx.inject(['skills'], skillsCtx => {
     skillsCtx.effect(() => skillsCtx.skills.register({

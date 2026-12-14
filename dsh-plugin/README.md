@@ -16,10 +16,11 @@ configuration. The Harness tab applies one declared Harness at a time through
 the previewed `tmax agent apply TARGET` operation. There is no page-wide Apply;
 declaring, renaming, or removing a Harness stays in the tmax CLI.
 
-Qualified against DSH **0.2.3-alpha.2** and tmax **0.1.0**: the plugin's host and
-client API fit, the composed inventory read model, the action and command tests,
-and a temporary-profile page render with a synthetic inventory were exercised at
-that revision. The tabbed catalog page was also rendered from this worktree in
+Qualified against tmax **0.1.0** and DSH **0.2.3-alpha.2**, **0.2.3-alpha.3**,
+and **0.3.0-rc.1**. At 0.2.3-alpha.2 the plugin's host and client API fit, the
+composed inventory read model, the action and command tests, and a
+temporary-profile page render with a synthetic inventory were exercised. The
+tabbed catalog page was also rendered from this worktree in
 the live `web` profile against the real tmax 0.1.0 store: all 11 providers, the
 19 concrete models and 9 aliases, joined ratios, search, provider drill-in, the
 gateway tab, and the quota tab rendered. An Add and an Apply preview were
@@ -30,9 +31,34 @@ flow were later retired by the authoritative apply. The page has since moved to
 the staged Harness flow described here: the Models tab saves desired-only model
 selections and the Harness tab applies one Harness at a time, with plugin state
 schema `5`. A browser render and a non-dry-run execution of that new flow have
-not been recorded in this README; the owning contracts define the behavior. The
-package declares `engines.dsh` `>=0.2.3-alpha.2 <0.3.0`; no other DSH version
-has been tested.
+not been recorded in this README; the owning contracts define the behavior.
+This worktree was later rendered on 0.2.3-alpha.3 (live `web` profile) and
+0.3.0-rc.1 (temporary `web` profile) with the real tmax 0.1.0 store: the Models,
+Harness, Gateway, and Quota tabs, the sidebar marker, and Settings > Models
+footer rendered with no client error. The `/tmax` command and the tool card were
+not exercised in that pass. The package declares `engines.dsh`
+`>=0.2.3-alpha.2`.
+
+## Compatibility
+
+DSH's plugin API is pre-1.0, so no plugin can promise that every future release
+works. This plugin keeps that maintenance bounded:
+
+- `engines.dsh` is a floor, not a ceiling, so a new DSH release does not need a
+  tmax release only to pass the version check.
+- No DSH service is required to activate. The page, sidebar entry, Settings
+  footer, tool card, `/tmax` command, tool, and skill are each acquired
+  optionally; a renamed or removed service hides that one surface.
+- The DSH-owned helpers — the Loader tree, the credentials helper, the tools
+  helper, and the entry-list parser — are resolved independently. A missing one
+  is reported in `diagnostics.compatibility` and by `/tmax diagnostics`; it
+  never prevents the page from loading.
+- `just dsh-compat` boots the plugin against one or more DSH executables and
+  checks the client entry and `/_tmax/state`.
+
+A release that changes a contract the plugin actually uses still needs a port.
+The compatibility section reports what the current load resolved; it is not a
+promise about an untested release.
 
 The contract is owned by the
 [DSH plugin specification](../specs/integrations/dsh-plugin/spec.md); the
@@ -307,10 +333,10 @@ on a touch screen controls keep a comfortable target.
 The plugin also adds three small surfaces to DSH's own pages. Each registers on a
 declared slot only when the DSH composition provides it; missing packages simply
 mean that seat is absent, and the plugin page keeps working. The bundle injects
-the DSH client packages it needs: `@deepseek-ai/dsh-client-locale`,
-`@deepseek-ai/dsh-client-ui-sidebar`, `@deepseek-ai/dsh-client-ui-layout`,
-`@deepseek-ai/dsh-client-ui-conversation`, `@deepseek-ai/dsh-client-ui-settings-models`, and
-`@deepseek-ai/dsh-client-ui-tool`.
+only the locale package, which owns the text service every surface uses. The
+sidebar, layout, conversation, Settings, and tool packages that declare the
+slots are not hard dependencies: `slots.inject` waits for a declaration, so a
+renamed or absent package hides that one surface instead of the whole client.
 
 | Seat | Where it appears | What it does |
 | --- | --- | --- |
@@ -379,7 +405,7 @@ JSON media-type, 16 KiB body-size, and single-flight checks to its POST actions.
 
 | Route | Effect |
 | --- | --- |
-| `GET /_tmax/state` | The host read model used by the page: `ok`, `schemaVersion` (`5`), `generatedAt`, `configurationRevision`, `tmaxVersion`, `authority`, `target` (the configured DSH target dossier), `harnesses` (every declared target), `ownership` including its mode, `gateway`, `config`, `routes`, `providers` (tmax), `catalog`, `routing`, `diagnostics` including `readModel` (`inventory`), and a top-level `errors` list naming every failed section read. Reads cached state only; `502` only when the host cannot produce any state. |
+| `GET /_tmax/state` | The host read model used by the page: `ok`, `schemaVersion` (`5`), `generatedAt`, `configurationRevision`, `tmaxVersion`, `authority`, `target` (the configured DSH target dossier), `harnesses` (every declared target), `ownership` including its mode, `gateway`, `config`, `routes`, `providers` (tmax), `catalog`, `routing`, `diagnostics` including `readModel` (`inventory`) and `compatibility` (the optional DSH surfaces this load resolved, with typed notes for a missing one), and a top-level `errors` list naming every failed section read. Reads cached state only; `502` only when the host cannot produce any state. |
 | `GET /_tmax/status` | First-generation page compatibility summary of the same read model. Reads cached state only. |
 | `GET /_tmax/usage` | First-generation provider and usage rows from the same read model. Reads cached state only. |
 | `GET /_tmax/history` | Explicit retained-history read. One read-only `tmax history list` (45 s) mapped to `{ ok, generatedAt, coverage, records, truncated?, omitted? }` with at most 50 compact rows; a typed unavailable daemon/history answer is `200` with `ok:false` and its reason (never an empty history), while a missing transport envelope is `502` `history_unavailable`. Bodies, headers, URLs, and secrets never cross. |
@@ -429,9 +455,11 @@ The page keeps no tmax data in browser storage.
   DSH 0.2.3-alpha.2 profile with a synthetic inventory executable: `GET
   /_tmax/state` returned 200 with `diagnostics.readModel: "inventory"`, and the
   page rendered with route and gateway facts and action controls. No real
-  format-2 tmax store was available. The settings footer, model option and pane,
-  tool card, `/tmax` command invocation, a successful history-table load, and
-  non-dry-run actions have not been browser-verified.
+  format-2 tmax store was available. On 0.2.3-alpha.3 (live `web` profile) and
+  0.3.0-rc.1 (temporary `web` profile) the page, sidebar marker, and Settings >
+  Models footer later rendered from the real tmax 0.1.0 store. The model option
+  and pane, tool card, `/tmax` command invocation, a successful history-table
+  load, and non-dry-run actions have not been browser-verified.
 - Install/uninstall stays with DSH; tmax does not manage DSH profiles.
 
 ## License

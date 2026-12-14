@@ -21,7 +21,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.2 <0.3.0"
+    "dsh": ">=0.2.3-alpha.2"
   },
   "dsh": {
     "bundle": {
@@ -30,12 +30,7 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-settings-models",
-        "@deepseek-ai/dsh-client-ui-tool"
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   },

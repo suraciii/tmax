@@ -10,6 +10,7 @@
 // short cache plus single-flight keeps the page from spawning a tmax process
 // storm.
 import { readEnvelope, READ_TIMEOUT_MS } from './cli.js'
+import { compatibilitySection } from './compat.js'
 import { readHarnesses } from './harnesses.js'
 import { composeInventory, readInventoryFacts } from './inventory.js'
 import { liveProviderIds } from './ownership.js'
@@ -353,7 +354,7 @@ function configSection(configRead) {
   }
 }
 
-function diagnosticsSection(inventory, statusRead) {
+function diagnosticsSection(inventory, statusRead, compatibility) {
   const daemon = statusRead?.ok === true ? object(statusRead.data?.daemon) : {}
   const compatible = daemon.discovery_state === 'compatible'
   return {
@@ -365,6 +366,7 @@ function diagnosticsSection(inventory, statusRead) {
     lastProjectionAt: text(inventory.generated_at),
     lastError: null,
     readModel: 'inventory',
+    compatibility: compatibilitySection(compatibility),
   }
 }
 
@@ -489,7 +491,7 @@ function composeCatalog({ providerRows, providersKnown = true, modelListRead, in
  * @param {() => object[]} [input.getRouteBlockers] - declared route-build blockers
  * @param {() => string[]} [input.getLiveNames] - live provider route ids
  */
-export function createSnapshotService({ config, ctx, getOwnership, getRouteBlockers, getLiveNames }) {
+export function createSnapshotService({ config, ctx, getOwnership, getRouteBlockers, getLiveNames, getCompatibility }) {
   let cache = { at: 0, value: undefined }
   let inFlight
 
@@ -572,6 +574,7 @@ export function createSnapshotService({ config, ctx, getOwnership, getRouteBlock
         lastProjectionAt: null,
         lastError: message,
         readModel: 'inventory',
+        compatibility: compatibilitySection(getCompatibility?.()),
       },
     }
   }
@@ -713,7 +716,7 @@ export function createSnapshotService({ config, ctx, getOwnership, getRouteBlock
       providers: { tmax: providerRows },
       catalog,
       routing,
-      diagnostics: diagnosticsSection(inventory, facts.gateway),
+      diagnostics: diagnosticsSection(inventory, facts.gateway, getCompatibility?.()),
     }
   }
 
