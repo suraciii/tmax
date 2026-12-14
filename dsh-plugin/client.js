@@ -3849,28 +3849,62 @@ window.__ModuleLoader__.load({
       const t = context.locale.bind(NS)
       syncDateLocale()
       context.effect(() => context.locale.subscribe?.(syncDateLocale), 'tmax: date locale')
-      context.effect(() => context.slots.inject('sidebar.panellist', () => context.slots.register({
+      // A DSH release can change one slot contract without breaking the rest.
+      // Each surface registers through its own effect, so a renamed or removed
+      // slot only hides that surface; the page and the other seats still load.
+      const seatFailure = (label, error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        try {
+          context.logger?.warn?.(`tmax: ${label} unavailable: ${message}`)
+        } catch {
+          // A logger that is itself unavailable must not fail the plugin.
+        }
+      }
+      const registerSlot = (label, register) => {
+        context.effect(() => {
+          try {
+            const dispose = register()
+            return typeof dispose === 'function' ? dispose : () => {}
+          } catch (error) {
+            seatFailure(label, error)
+            return () => {}
+          }
+        }, `tmax: ${label}`)
+      }
+      // DSH runs the callback passed to `slots.inject` when the declaring
+      // package appears, which can be after this load. Guard the registration
+      // itself too: a slot whose contract changed must not throw from that
+      // later callback and surface as an unhandled client error.
+      const guardedRegister = (label, options, component) => () => {
+        try {
+          return context.slots.register(options, component)
+        } catch (error) {
+          seatFailure(label, error)
+          return () => {}
+        }
+      }
+      registerSlot('sidebar entry', () => context.slots.inject('sidebar.panellist', guardedRegister('sidebar entry', {
         name: 'sidebar.panellist',
         id: 'tmax',
         order: 20,
         label: () => t('panel'),
         locale: NS,
-      }, TmaxIcon)), 'tmax: sidebar entry')
-      context.effect(() => context.slots.inject('main', () => context.slots.register({
+      }, TmaxIcon)))
+      registerSlot('page', () => context.slots.inject('main', guardedRegister('page', {
         name: 'main',
         key: 'tmax',
         locale: NS,
-      }, props => h(TmaxPage, { t: props.t ?? t }))), 'tmax: page')
+      }, props => h(TmaxPage, { t: props.t ?? t }))))
       // Phase 3 seats. Each is one registration on a declared slot; `slots.inject`
       // simply waits when the declaring package is not in this composition.
       const seat = (component, extra) => props => h(component, { ...props, ...extra, t: props.t ?? t })
-      context.effect(() => context.slots.inject('sidebar.panellist.trailing', () => context.slots.register({
+      registerSlot('sidebar marker', () => context.slots.inject('sidebar.panellist.trailing', guardedRegister('sidebar marker', {
         name: 'sidebar.panellist.trailing',
         id: 'tmax',
         order: 20,
         locale: NS,
-      }, seat(SidebarTrailingMarker))), 'tmax: sidebar marker')
-      context.effect(() => context.slots.inject('settings.models.footer', () => context.slots.register({
+      }, seat(SidebarTrailingMarker))))
+      registerSlot('settings footer', () => context.slots.inject('settings.models.footer', guardedRegister('settings footer', {
         name: 'settings.models.footer',
         id: 'tmax',
         order: 100,
@@ -3878,12 +3912,12 @@ window.__ModuleLoader__.load({
       }, seat(ModelsFooter, {
         openPage: () => openTmaxPage(context),
         hasLayout: () => hasTmaxPage(context),
-      }))), 'tmax: settings footer')
-      context.effect(() => context.slots.inject('tool.call.toolview', () => context.slots.register({
+      }))))
+      registerSlot('status tool card', () => context.slots.inject('tool.call.toolview', guardedRegister('status tool card', {
         name: 'tool.call.toolview',
         key: 'tmax_status',
         locale: NS,
-      }, seat(TmaxStatusCard))), 'tmax: status tool card')
+      }, seat(TmaxStatusCard))))
     }
 
     // The DSH loader ignores extra exports; tests use these pure helpers without

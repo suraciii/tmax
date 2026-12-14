@@ -48,6 +48,10 @@ test-scripts:
 test-plugin:
     node --test dsh-plugin/test/*.test.mjs
 
+# Boot the DSH plugin in temporary profiles and check its DSH surfaces.
+dsh-compat *args:
+    python3 -B scripts/dsh_compat.py {{args}}
+
 # Compile the local Web interface entry without executing it.
 check-web:
     node --check crates/tmax-core/src/service/app.js

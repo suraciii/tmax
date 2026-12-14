@@ -8,11 +8,12 @@
 // No credential value ever enters this module, and no GET observes a provider.
 import { createActionService } from './host/actions.js'
 import { CONNECT_TIMEOUT_MS, readEnvelope, resolveHome, usableBaseUrl, usableCredentialRef } from './host/cli.js'
+import { compatibilitySection, resolveHostSupport } from './host/compat.js'
 import { createHistoryService, HISTORY_READ_TIMEOUT_MS } from './host/history.js'
 import { readInventory, resolveTarget } from './host/inventory.js'
 import {
   appliedProviderNames,
-  liveProviderIds,
+  liveProviderFacts,
   readProfileDocuments,
   resolveOwnership,
 } from './host/ownership.js'
@@ -20,7 +21,10 @@ import { createRoutes, deriveBlockers } from './host/routes.js'
 import { createSnapshotService } from './host/snapshot.js'
 
 export const name = 'tmax'
-export const inject = ['llm', 'settings', 'credentials']
+// No DSH service is required to activate: the page's facts come from the tmax
+// executable and every DSH service below is acquired optionally. A release that
+// renames `llm`, `settings`, or `credentials` therefore cannot keep the page
+// from loading; the affected section reports the missing surface instead.
 
 // ---------------------------------------------------------------------------
 // `/tmax` read command.
@@ -281,14 +285,22 @@ export function formatTmaxDiagnostics(state) {
   const diagnostics = commandObject(source.diagnostics)
   const history = commandObject(diagnostics.history)
   const errors = commandRows(source.errors)
+  const compatibility = commandObject(diagnostics.compatibility)
+  const surfaces = commandObject(compatibility.surfaces)
+  const surfaceNames = ['loader', 'credentials', 'tools', 'entryParser']
   const lines = [
     `read model: ${commandCell(diagnostics.readModel, 'unknown')}`,
     `generated: ${commandCell(source.generatedAt, 'not reported')}; revision: ${commandCell(source.configurationRevision, 'not reported')}; tmax version: ${commandCell(source.tmaxVersion, 'not reported')}`,
     `history: ${commandCell(history.state, 'unavailable')}${typeof history.reasonCode === 'string' && history.reasonCode !== '' ? ` (${commandText(history.reasonCode)})` : ''}`,
     `last inventory read at: ${commandCell(diagnostics.lastProjectionAt, 'not reported')}`,
     `last error: ${commandCell(diagnostics.lastError, 'none reported')}`,
-    `errors: ${errors.length}`,
+    `compatibility: ${surfaceNames.map(name => `${name} ${commandCell(surfaces[name], 'unknown')}`).join('; ')}`,
   ]
+  for (const note of commandRows(compatibility.notes).slice(0, COMMAND_ERROR_LIMIT)) {
+    const row = commandObject(note)
+    lines.push(`  - compatibility/${commandCell(row.surface, 'unknown')}/${commandCell(row.code, 'unknown')}: ${commandCell(row.message, 'not reported')}`)
+  }
+  lines.push(`errors: ${errors.length}`)
   for (const error of errors.slice(0, COMMAND_ERROR_LIMIT)) {
     const row = commandObject(error)
     lines.push(`  - ${commandCell(row.section, 'unknown')}/${commandCell(row.code, 'unknown')}: ${commandCell(row.message, 'not reported')}`)
@@ -379,28 +391,18 @@ export function formatTmaxSection(subcommand, state, { blockers = [] } = {}) {
 }
 
 export async function apply(ctx, config = {}) {
-  const tree = ctx.fiber.entry?.parent.tree
-  if (tree === undefined) throw new Error('tmax requires a DSH Loader entry')
-
-  // Routes are DSH's own, so the page needs neither an LLM adapter nor the
-  // pi-ai packages: only the credential service and the tool registry remain.
-  const [credentials, toolsModule] = await Promise.all([
-    tree.import('@deepseek-ai/dsh-credentials'),
-    tree.import('@deepseek-ai/dsh-tools'),
-  ])
-  // DSH's own entry-list parser reads the profile settings structurally. When
-  // this composition does not expose it, ownership is reported as unreadable
-  // rather than guessed from the document's text.
-  let parseEntryYaml
-  try {
-    ;({ parseEntryYaml } = await tree.import('@deepseek-ai/cordis-plugin-include'))
-  } catch {
-    parseEntryYaml = undefined
-  }
+  // Routes are DSH's own, so the page needs no LLM adapter. The remaining DSH
+  // helpers are optional: resolve each one independently and keep what this
+  // release still provides (see `host/compat.js`).
+  const support = await resolveHostSupport(ctx)
+  const credentials = support.credentials
+  const toolsModule = support.tools
+  const parseEntryYaml = support.parseEntryYaml
   const log = message => ctx.logger?.warn?.(`tmax: ${message}`)
   /** The protocols the qualified DSH adapter serves. */
   const DSH_PROTOCOLS = new Set(['chat-completions', 'responses', 'messages'])
   let ownershipDecision
+  let ownershipQueue = Promise.resolve()
   let skippedBlockers = []
   let refreshing
   let lastInventory
@@ -417,7 +419,8 @@ export async function apply(ctx, config = {}) {
     ctx,
     getOwnership,
     getRouteBlockers: () => skippedBlockers,
-    getLiveNames: () => liveProviderIds(ctx),
+    getLiveFacts: () => liveProviderFacts(ctx),
+    getCompatibility: () => support,
   })
 
   /** Teardown: stop timers and release routes exactly once. */
@@ -446,18 +449,31 @@ export async function apply(ctx, config = {}) {
   /** Re-read the ownership facts without re-reading tmax. */
   async function refreshOwnershipFacts() {
     if (disposed) return ownershipDecision
-    try {
-      const { applied, parsed } = await readAppliedProviders()
-      ownershipDecision = resolveOwnership({
-        projection: lastInventory,
-        liveNames: liveProviderIds(ctx),
-        applied,
-        parsed,
-      })
-    } catch (error) {
-      log(`ownership re-evaluation failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return ownershipDecision
+    // A failed initial inventory leaves nothing to judge; keep ownership
+    // unknown instead of resolving an empty declaration set as "none".
+    if (lastInventory === undefined) return ownershipDecision
+    // Serialize rather than join an in-flight read: an action re-reads after a
+    // completed write and must start after the earlier reads, so it can never
+    // adopt a pre-write result that happened to finish last.
+    const run = ownershipQueue.then(async () => {
+      if (disposed) return ownershipDecision
+      try {
+        const { applied, parsed } = await readAppliedProviders()
+        const live = liveProviderFacts(ctx)
+        ownershipDecision = resolveOwnership({
+          projection: lastInventory,
+          liveNames: live.names,
+          liveKnown: live.known,
+          applied,
+          parsed,
+        })
+      } catch (error) {
+        log(`ownership re-evaluation failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return ownershipDecision
+    })
+    ownershipQueue = run.then(() => undefined, () => undefined)
+    return run
   }
 
   /**
@@ -535,21 +551,25 @@ export async function apply(ctx, config = {}) {
         })
         continue
       }
-      // The DSH credentials service throws for a reference outside its grammar.
+      // The DSH credentials helper throws for a reference outside its grammar.
       // A stale or malformed reference is reported against that route alone; it
-      // must never hide every other route.
-      try {
-        const apiKeyEnv = credentials.credentialRef(credentialRef)
-        if (typeof apiKeyEnv !== 'string' || apiKeyEnv === '') throw new Error('empty reference')
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        log(`route "${providerName}" declares an unusable credential reference (${detail})`)
-        skipped.push({
-          code: 'route_credential_invalid',
-          message: `Route "${providerName}" declares a credential reference DSH cannot use; ${applyHint} to regenerate it`,
-          route: route.name,
-          models: modelIds,
-        })
+      // must never hide every other route. When a DSH release no longer exports
+      // the helper, validation is skipped: the route stays visible and DSH's own
+      // credential service decides at use time.
+      if (typeof credentials?.credentialRef === 'function') {
+        try {
+          const apiKeyEnv = credentials.credentialRef(credentialRef)
+          if (typeof apiKeyEnv !== 'string' || apiKeyEnv === '') throw new Error('empty reference')
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          log(`route "${providerName}" declares an unusable credential reference (${detail})`)
+          skipped.push({
+            code: 'route_credential_invalid',
+            message: `Route "${providerName}" declares a credential reference DSH cannot use; ${applyHint} to regenerate it`,
+            route: route.name,
+            models: modelIds,
+          })
+        }
       }
     }
     return { skipped }
@@ -611,6 +631,19 @@ export async function apply(ctx, config = {}) {
       }
     }, 'tmax: ownership re-evaluation')
   }
+
+  // The initial read ran before the listener above existed. Re-read once now
+  // and whenever the llm service becomes available or is replaced: without the
+  // required inject there is no activation-time guarantee that it was mounted
+  // during the first read.
+  const recheckOwnership = () => {
+    if (lastInventory === undefined) return
+    refreshOwnershipFacts()
+      .then(() => snapshot.invalidate())
+      .catch(error => log(`ownership re-check failed: ${error instanceof Error ? error.message : String(error)}`))
+  }
+  ctx.inject(['llm'], recheckOwnership)
+  recheckOwnership()
 
   /**
    * Apply the target's native configuration through `tmax agent apply`. The
@@ -704,44 +737,54 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  ctx.inject(['tools'], toolsCtx => {
-    toolsCtx.effect(() => toolsCtx.tools.register(toolsModule.defineTool({
-      name: 'tmax_status',
-      description: 'Read tmax model-access state: target, route ownership, gateway readiness, every provider (including unknown quota), routing explanations, diagnostics, and blockers. Reads the host state, composing effect-free tmax reads on a cache miss; it never contacts a provider or refreshes observations.',
-      parameters: {},
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-      },
-      async execute() {
-        try {
-          return compactStatus(await snapshot.state())
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          return {
-            ok: false,
-            target: null,
-            ownership: null,
-            gateway: null,
-            routes: [],
-            providers: { tmax: [] },
-            routing: [],
-            diagnostics: { history: { state: 'unavailable', reasonCode: 'tmax_unavailable' }, lastProjectionAt: null, lastError: message, readModel: 'inventory' },
-            errors: [{ section: 'projection', code: 'tmax_unavailable', message }],
-            blockers: [{ source: 'section', code: 'tmax_unavailable', message }],
+  if (typeof toolsModule?.defineTool === 'function') {
+    ctx.inject(['tools'], toolsCtx => {
+      toolsCtx.effect(() => toolsCtx.tools.register(toolsModule.defineTool({
+        name: 'tmax_status',
+        description: 'Read tmax model-access state: target, route ownership, gateway readiness, every provider (including unknown quota), routing explanations, diagnostics, and blockers. Reads the host state, composing effect-free tmax reads on a cache miss; it never contacts a provider or refreshes observations.',
+        parameters: {},
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+        },
+        async execute() {
+          try {
+            return compactStatus(await snapshot.state())
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            return {
+              ok: false,
+              target: null,
+              ownership: null,
+              gateway: null,
+              routes: [],
+              providers: { tmax: [] },
+              routing: [],
+              diagnostics: {
+                history: { state: 'unavailable', reasonCode: 'tmax_unavailable' },
+                lastProjectionAt: null,
+                lastError: message,
+                readModel: 'inventory',
+                compatibility: compatibilitySection(support),
+              },
+              errors: [{ section: 'projection', code: 'tmax_unavailable', message }],
+              blockers: [{ source: 'section', code: 'tmax_unavailable', message }],
+            }
           }
-        }
-      },
-      presentCall: () => ({ card: 'generic', title: 'tmax status', kind: 'read', rawInput: {} }),
-    })), 'tmax: status tool')
-  })
+        },
+        presentCall: () => ({ card: 'generic', title: 'tmax status', kind: 'read', rawInput: {} }),
+      })), 'tmax: status tool')
+    })
+  } else {
+    log('the DSH tools helper is unavailable; the tmax_status tool is not registered')
+  }
 
   ctx.inject(['skills'], skillsCtx => {
     skillsCtx.effect(() => skillsCtx.skills.register({
       name: 'tmax',
       description: 'Use tmax-managed model access and inspect tmax status, subscriptions, quotas, aliases, and routing evidence.',
       content: [
-        'When the user asks about model access, subscriptions, quotas, accounts, aliases, routing, or tmax configuration, start with `tmax_status`.',
+        'When the user asks about model access, subscriptions, quotas, accounts, aliases, routing, or tmax configuration, start with `tmax_status` when that tool is available; otherwise start with `tmax status`, which reads the same local state through the tmax CLI.',
         'The tool reads tmax\'s local state through the host read model. It never contacts a provider, never resolves a credential, and never refreshes an observation.',
         'A quota reading is a timestamped observation. Report it with its observation time and source; when there is no reading, say unknown or not observed yet instead of zero, absent, or unlimited.',
         'Only an explicit user action may observe providers or apply a Harness. If the user asks for that, name the operation and its effect; the page offers Refresh (observe) and a per-Harness Apply (native application through `tmax agent apply TARGET`). Never claim either happened unless a result confirmed it.',

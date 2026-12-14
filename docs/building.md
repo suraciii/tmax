@@ -146,6 +146,7 @@ just check-workflows # validate the GitHub Actions workflow files
 just test            # run the workspace test suite
 just test-scripts    # run the verification tooling's own tests
 just test-plugin     # run the DSH plugin's tests
+just dsh-compat      # boot the plugin against the DSH executables named by --dsh
 just smoke           # exercise the CLI entrypoint
 just ci-pr           # the required pull request gate
 just ci              # the full gate: ci-pr plus the release build
@@ -158,6 +159,17 @@ recipe that fails.
 The main gate builds the release CLI on Linux with stable Rust. After it passes,
 CI builds and exercises the release CLI on macOS and Windows with stable Rust,
 and on Linux with the minimum supported Rust 1.88.0.
+
+`just dsh-compat` creates one temporary DSH home per `--dsh` executable, links
+this checkout into its `web` profile, boots the Web server on a loopback port,
+and checks the `tmax` client entry, the served client module, and
+`GET /_tmax/state`. It needs a DSH installation but no tmax store: the plugin
+reports the absent tmax executable as a typed blocker instead of failing to
+boot. Run it for a newly installed DSH before claiming support:
+
+```bash
+just dsh-compat --dsh dsh --dsh /path/to/another/dsh
+```
 
 ## Verification evidence
 

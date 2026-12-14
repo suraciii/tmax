@@ -7,15 +7,20 @@ Two separate version claims apply to this reference:
   [`687f282e8625c6b8d11ff58211a90524be2e4317`](https://github.com/deepseek-ai/deepseek-harness/tree/687f282e8625c6b8d11ff58211a90524be2e4317).
   These citations own the native home target, loader, adapter, credential, and
   model-field sections below.
-- **Profile plugin: 0.2.3-alpha.2.** Consulted 2026-11-23 from the running source
-  install and a local checkout of `deepseek-harness`, source commit
-  [`4b399c39a6d1479cd84ca591b4d7c88e24d38a96`](https://github.com/deepseek-ai/deepseek-harness/tree/4b399c39a6d1479cd84ca591b4d7c88e24d38a96)
-  (tag `dsh-v0.2.3-alpha.2`). These citations own the [profile page
+- **Profile plugin: 0.3.0-rc.1.** Consulted 2026-12-14 from a local checkout of
+  `deepseek-harness`, source commit
+  [`bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)
+  (tag `dsh-v0.3.0-rc.1`); the earlier profile plugin surfaces were inspected at
+  `0.2.3-alpha.2` (commit
+  [`4b399c39a6d1479cd84ca591b4d7c88e24d38a96`](https://github.com/deepseek-ai/deepseek-harness/tree/4b399c39a6d1479cd84ca591b4d7c88e24d38a96)).
+  These citations own the [profile page
   plugin](#profile-page-plugin) surfaces: client slots, locale, the optional
   command service, authenticated web routes, and credential `describe`.
 
-No supported version range is inferred. See the [reference index](README.md), the
-owning [DSH home boundary](../../specs/integrations/spec.md#dsh-home-boundary), the
+The bundle declares the engine floor `0.2.3-alpha.2` and no upper bound; this
+reference does not infer an upper bound from either inspection. See the
+[reference index](README.md), the owning
+[DSH home boundary](../../specs/integrations/spec.md#dsh-home-boundary), the
 [DSH plugin boundary](../../specs/integrations/spec.md#dsh-plugin-boundary), and
 the [DSH plugin contract](../../specs/integrations/dsh-plugin/spec.md).
 
@@ -345,6 +350,7 @@ and [`headless` bundle](https://github.com/deepseek-ai/deepseek-harness/blob/687
 
 | Evidence class | What this reference establishes |
 | --- | --- |
+| DSH compatibility pass, 2026-12-14 | DSH 0.2.3-alpha.3 (the running source checkout, live `web` profile) and 0.3.0-rc.1 (a temporary `web` profile booted from the npm `next` package) each loaded the current plugin against the real tmax 0.1.0 store. Both served `GET /_tmax/state` `200` with all four `diagnostics.compatibility` surfaces `available`, and both rendered the Models, Harness, Gateway, and Quota tabs, the sidebar marker, and the Settings > Models footer without a client console error. `just dsh-compat --dsh <executable>` passed for both, checking the boot manifest's `tmax` client entry, the served client module, and `/_tmax/state`. The plugin Node suite passed (219 tests). The `/tmax` command invocation and the `tmax_status` tool card were not exercised in this pass. |
 | Configuration contract | Native home target declaration, selection, explicit apply/restore, the installed `tmax` bundle and its entry ownership, unchanged credential handoff, and the safety boundaries in the owning specification. |
 | Source inspection | The pinned 0.2.1-rc.2 checkout implements the cited patch layers, whole-entry configuration replacement, shared runtime and provider directory, reusable protocol adapter, model schema, credential service, and headless disablement. Source inspection is not a native parser or inference run. |
 | Profile plugin API fit, 2026-11-23 | The running DSH 0.2.3-alpha.2 (source launch, profile `web`) and the installed tmax 0.1.0 were inspected through `cordis_inspect` and source reads. The plugin's host and client rely on the exact authenticated web-route API (`auth` defaults to `required`), the provider registry, credential `describe`, redacted settings and the configurable-provider directory, client slots and locale registration, the optional `commands` service, and effective default-model selection that this version provides. This establishes API fit; the actual temporary-profile loads are recorded in the pre-port and ported render rows below. |

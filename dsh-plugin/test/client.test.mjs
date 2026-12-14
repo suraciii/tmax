@@ -229,7 +229,7 @@ function createDocumentStub() {
   }
 }
 
-function applyContext(module, registrations, services = {}) {
+function applyContext(module, registrations, services = {}, patch = {}) {
   const ctx = {
     effect(fn) { fn() },
     get(name) { return services[name] },
@@ -248,6 +248,7 @@ function applyContext(module, registrations, services = {}) {
         return () => {}
       },
     },
+    ...patch,
   }
   module.apply(ctx)
 }
@@ -546,6 +547,64 @@ test('client registers one first-level page and its locale namespace', async () 
   assert.equal(toolview.options.key, 'tmax_status')
   assert.equal(toolview.options.locale, STATE_NS)
   for (const entry of slots) assert.equal(typeof entry.component, 'function', `${entry.options.name} renders`)
+})
+
+test('a changed slot contract hides one surface without failing the plugin', async () => {
+  const module = await moduleWith(inertReact())
+  const registrations = []
+  const warnings = []
+  applyContext(module, registrations, {}, {
+    logger: { warn(message) { warnings.push(message) } },
+    slots: {
+      inject(name, fn) {
+        if (name === 'settings.models.footer') throw new Error('slot declaration changed')
+        fn()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  })
+  const names = registrations.filter(entry => entry.options !== undefined).map(entry => entry.options.name)
+  assert.deepEqual(names, [
+    'sidebar.panellist',
+    'main',
+    'sidebar.panellist.trailing',
+    'tool.call.toolview',
+  ])
+  assert.ok(warnings.some(message => message.includes('settings footer') && message.includes('slot declaration changed')))
+})
+
+test('a slot declared after load cannot throw out of its delayed registration', async () => {
+  const module = await moduleWith(inertReact())
+  const registrations = []
+  const warnings = []
+  let fail = false
+  let pending
+  applyContext(module, registrations, {}, {
+    logger: { warn(message) { warnings.push(message) } },
+    slots: {
+      inject(name, callback) {
+        // DSH calls this callback when the declaring package appears, which can
+        // be after the plugin loaded.
+        if (name === 'settings.models.footer') {
+          pending = callback
+          return () => {}
+        }
+        return callback()
+      },
+      register(options, component) {
+        if (fail) throw new Error('slot contract changed')
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  })
+  assert.equal(typeof pending, 'function')
+  fail = true
+  assert.doesNotThrow(() => pending())
+  assert.ok(warnings.some(message => message.includes('settings footer') && message.includes('slot contract changed')))
 })
 
 test('page styles keep the tab bar and anchored picker defined', () => {
@@ -2025,6 +2084,23 @@ test('Settings > Models availability names why tmax models are absent', async ()
     routes: [{ active: true, credentialConfigured: true }],
     errors: [{ section: 'providers', code: 'providers_unavailable', message: 'read failed' }],
   }), 'unknown')
+})
+
+test('an unreadable live registry reads as unknown, never inactive', async () => {
+  const pure = (await moduleWith(inertReact())).__pure
+  const state = {
+    ok: true,
+    target: { blockers: [] },
+    ownership: { conflict: null, reason: 'live_registry_unreadable' },
+    gateway: { configured: true, ready: true },
+    routes: [{ active: false, credentialConfigured: true, blockers: [] }],
+    providers: { tmax: [] },
+    // The host's projection error is the channel every consumer already uses
+    // for unknown route evidence.
+    errors: [{ section: 'projection', code: 'live_registry_unreadable', message: 'registry unreadable' }],
+  }
+  assert.deepEqual(pure.markerStatus(state), { tone: 'warn', key: 'markerSectionError' })
+  assert.equal(pure.modelsAvailability(state), 'unknown')
 })
 
 test('the state gate accepts only the current schemaVersion with ok true', async () => {

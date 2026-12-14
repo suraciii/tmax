@@ -616,6 +616,10 @@ test('diagnostics reports read provenance, history availability, and errors', as
   assert.match(result.text, /read model: inventory/)
   assert.match(result.text, /history: unavailable \(daemon_identity_unavailable\)/)
   assert.match(result.text, /last error: none reported/)
+  // The fixture does not provide DSH's entry-list parser, and that absence is
+  // reported as one missing optional surface rather than a load failure.
+  assert.match(result.text, /compatibility: loader available; credentials available; tools available; entryParser unavailable/)
+  assert.match(result.text, /compatibility\/entryParser\/dsh_(package|helper)_unavailable/)
   assert.match(result.text, /errors: 0/)
 
   // A typed section failure is visible, never flattened into an empty section.

@@ -53,9 +53,10 @@ pub fn supported_roles(agent: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-/// The one DSH version tmax qualifies against. `package.json` `engines.dsh`,
+/// The oldest DSH version tmax qualifies against. `package.json` `engines.dsh`,
 /// `docs/agents/dsh.md`, and the installation floor all derive from it; a test
-/// keeps the non-Rust copies equal.
+/// keeps the non-Rust copies equal. The plugin declares this as a floor with no
+/// upper bound, so a newer DSH needs no tmax release merely to pass the check.
 pub const DSH_QUALIFIED: &str = "0.2.3-alpha.2";
 pub(super) fn qualified_version(agent: &str) -> &'static str {
     match agent {
@@ -407,13 +408,13 @@ mod tests {
         let engines = manifest["engines"]["dsh"].as_str().unwrap();
         assert_eq!(
             engines,
-            format!(">={DSH_QUALIFIED} <0.3.0"),
-            "package.json engines.dsh must admit exactly the qualified DSH floor"
+            format!(">={DSH_QUALIFIED}"),
+            "package.json engines.dsh must admit exactly the qualified DSH floor and no upper bound"
         );
         let doc = include_str!("../../../../docs/agents/dsh.md");
         assert!(
-            doc.contains(&format!("Profile plugin: {DSH_QUALIFIED}")),
-            "docs/agents/dsh.md must name the qualified DSH version"
+            doc.contains(&format!("engine floor `{DSH_QUALIFIED}`")),
+            "docs/agents/dsh.md must name the qualified DSH floor"
         );
     }
     #[test]
