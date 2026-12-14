@@ -17,8 +17,10 @@ Two separate version claims apply to this reference:
   plugin](#profile-page-plugin) surfaces: client slots, locale, the optional
   command service, authenticated web routes, and credential `describe`.
 
-No supported version range is inferred. See the [reference index](README.md), the
-owning [DSH home boundary](../../specs/integrations/spec.md#dsh-home-boundary), the
+The bundle declares the engine floor `0.2.3-alpha.2` and no upper bound; this
+reference does not infer an upper bound from either inspection. See the
+[reference index](README.md), the owning
+[DSH home boundary](../../specs/integrations/spec.md#dsh-home-boundary), the
 [DSH plugin boundary](../../specs/integrations/spec.md#dsh-plugin-boundary), and
 the [DSH plugin contract](../../specs/integrations/dsh-plugin/spec.md).
 
