@@ -6,13 +6,17 @@ into a ``web`` profile, boots ``dsh web`` on a loopback port, authenticates with
 the printed token, and checks:
 
 * the boot manifest lists a ``tmax`` client entry;
-* the client entry is served and registers a module;
+* the client entry is served and carries the expected loader registration;
 * ``GET /_tmax/state`` answers 200 with a numeric ``schemaVersion``;
 * the state reports the optional DSH capabilities this load resolved.
 
 It needs no tmax store: a missing tmax executable is a typed blocker, not a
 boot failure. This is the compatibility gate to run when a new DSH release
 appears; a real break fails a check here instead of needing a release first.
+
+The client check proves the artifact is served with its registration; executing
+the factory and calling ``apply`` are covered by ``just test-plugin`` and the
+manual browser pass recorded in the plugin README.
 """
 
 from __future__ import annotations
@@ -38,11 +42,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOKEN_RE = re.compile(r"https?://[^\s]+/\?token=[A-Za-z0-9_-]+")
 # The plugin row already exists in the bundle patch; this layer replaces its
-# whole config, so give the probe a fast-failing executable and no timer.
+# whole config, so give the probe a guaranteed-missing executable and no timer.
 PATCH = """\
 - id: tmax
   config:
-    tmaxPath: /nonexistent/tmax-dsh-compat
+    tmaxPath: {missing}
     refreshSeconds: 3600
 """
 
@@ -85,7 +89,9 @@ def install(plugin: Path, dsh: str, home: Path, env: dict[str, str], timeout: fl
     patch = home / "profiles" / "web" / "cordis.patch.yml"
     if not patch.is_file():
         raise CheckError(f"the profile did not create {patch}")
-    patch.write_text(PATCH, encoding="utf-8")
+    # A path under the temporary home cannot exist, unlike a fixed absolute
+    # path a host could happen to have; the plugin must report its absence.
+    patch.write_text(PATCH.format(missing=home / "missing-tmax"), encoding="utf-8")
 
 
 class Server:
@@ -181,6 +187,19 @@ def check_state(client: Client, server: Server) -> dict:
         raise CheckError(f"GET /_tmax/state was not JSON: {body[:300]}") from error
     if not isinstance(state.get("schemaVersion"), int):
         raise CheckError("the state has no integer schemaVersion")
+    if state.get("ok") is not False:
+        raise CheckError(
+            f"the state reports ok={state.get('ok')!r} even though the configured "
+            "tmax executable does not exist"
+        )
+    errors = state.get("errors")
+    if not isinstance(errors, list) or not any(
+        isinstance(error, dict)
+        and error.get("section") == "projection"
+        and error.get("code") == "tmax_unavailable"
+        for error in errors
+    ):
+        raise CheckError(f"the state does not name the missing tmax executable: {errors!r}")
     compatibility = state.get("diagnostics", {}).get("compatibility")
     if not isinstance(compatibility, dict):
         raise CheckError("the state has no diagnostics.compatibility section")
@@ -195,6 +214,7 @@ def check_state(client: Client, server: Server) -> dict:
 
 
 def check_client(client: Client, server: Server) -> str:
+    """Check the served client artifact; factory execution stays with the tests."""
     status, page = client.get(server.base)
     if status != 200:
         raise CheckError(f"GET / returned {status}")
@@ -224,6 +244,8 @@ def check_client(client: Client, server: Server) -> str:
         raise CheckError(f"the tmax client entry returned {status}: {body[:300]}")
     if "__ModuleLoader__.load" not in body:
         raise CheckError("the tmax client entry does not register a module")
+    if "factory(" not in body or ("id: 'tmax'" not in body and 'id: "tmax"' not in body):
+        raise CheckError("the tmax client entry does not carry its loader registration")
     return url
 
 
@@ -245,7 +267,7 @@ def check_one(dsh: str, plugin: Path, timeout: float, keep: bool) -> str:
         state = check_state(client, server)
         surfaces = state["diagnostics"]["compatibility"]["surfaces"]
         detail = " ".join(f"{name}={value}" for name, value in sorted(surfaces.items()))
-        return f"{version} ({dsh}): PASS; client {url}; schema {state['schemaVersion']}; {detail}"
+        return f"{version} ({dsh}): PASS; client served {url}; schema {state['schemaVersion']}; {detail}"
     finally:
         if server is not None and server.process.poll() is None:
             server.process.terminate()
@@ -286,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     for dsh in dsh_paths:
         try:
             print(check_one(dsh, plugin, args.timeout, args.keep))
-        except CheckError as error:
+        except (CheckError, OSError) as error:
             failures += 1
             print(f"{dsh}: FAIL\n  {error}", file=sys.stderr)
     return 1 if failures else 0

@@ -46,13 +46,18 @@ works. This plugin keeps that maintenance bounded:
 
 - `engines.dsh` is a floor, not a ceiling, so a new DSH release does not need a
   tmax release only to pass the version check.
-- No DSH service is required to activate. The page, sidebar entry, Settings
-  footer, tool card, `/tmax` command, tool, and skill are each acquired
-  optionally; a renamed or removed service hides that one surface.
+- No DSH Host service is required to activate; the client still uses DSH's
+  slot and locale services. The page, sidebar entry, Settings footer, tool
+  card, `/tmax` command, tool, and skill are each acquired optionally; a
+  renamed or removed service hides that one surface.
 - The DSH-owned helpers — the Loader tree, the credentials helper, the tools
   helper, and the entry-list parser — are resolved independently. A missing one
   is reported in `diagnostics.compatibility` and by `/tmax diagnostics`; it
   never prevents the page from loading.
+- Route liveness comes from DSH's live provider registry. When that registry
+  cannot be read while routes are declared, the state reports a `projection`
+  error `live_registry_unreadable`, and the page, seats, and `/tmax status`
+  render liveness unknown instead of inactive.
 - `just dsh-compat` boots the plugin against one or more DSH executables and
   checks the client entry and `/_tmax/state`.
 
@@ -169,7 +174,9 @@ The state's `ownership.owner` is `settings` when those providers are present,
 `unapplied` when apply has not written them, and `other` when something else is
 already serving the same names. These ownership facts describe the configured
 DSH target; a different Harness's apply status is separate, and one Harness may
-be unapplied while these routes stay current.
+be unapplied while these routes stay current. When DSH's live registry cannot
+be read, the owner is `unknown` with reason `live_registry_unreadable`, and the
+state carries the `projection` error described under Compatibility.
 
 ## Apply
 
@@ -382,7 +389,8 @@ read model in bounded text:
   shared-key state.
 - `diagnostics` — read-model source (`inventory`), state generation time,
   revision, tmax version, history availability, last inventory read time, last
-  error, and every section error.
+  error, optional DSH compatibility surfaces and their notes, and every section
+  error.
 - `history` — a read-only `tmax history list`: coverage, range, matched and
   omitted counts, and a bounded record list. An unavailable daemon or history is
   reported with its reason, never as an empty history.

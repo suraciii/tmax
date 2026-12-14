@@ -35,7 +35,8 @@ export function loaderTree(ctx) {
  * Resolve the DSH-owned helpers the plugin knows how to use.
  *
  * Each import is independent: one renamed package never prevents the others
- * from loading. A missing Loader tree skips all of them and is reported once.
+ * from loading. A missing Loader tree skips all of them and records one note
+ * for each surface that depends on it.
  * @param {object} ctx - the Host plugin context
  * @returns {Promise<{tree: object|undefined, credentials: object|undefined, tools: object|undefined, parseEntryYaml: Function|undefined, notes: object[]}>}
  */
@@ -50,11 +51,17 @@ export async function resolveHostSupport(ctx) {
   const tree = loaderTree(ctx)
   support.tree = tree === null || typeof tree !== 'object' ? undefined : tree
   if (support.tree === undefined || typeof support.tree.import !== 'function') {
-    support.notes.push(note(
-      'loader',
-      'dsh_loader_unavailable',
-      'the DSH Loader tree is unavailable; DSH package helpers are disabled',
-    ))
+    // Without the tree no helper can be resolved, so record one note for each
+    // surface: a note per unavailable surface is the read model's contract.
+    for (const surface of ['loader', 'credentials', 'tools', 'entryParser']) {
+      support.notes.push(note(
+        surface,
+        'dsh_loader_unavailable',
+        surface === 'loader'
+          ? 'the DSH Loader tree is unavailable; DSH package helpers are disabled'
+          : `the ${surface} helper is unavailable because the DSH Loader tree is unavailable`,
+      ))
+    }
     return support
   }
 

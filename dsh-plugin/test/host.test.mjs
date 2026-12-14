@@ -579,6 +579,7 @@ function fakeContext({
   throwOnReplace = false,
   settingsUnavailable = false,
   treeUnavailable = false,
+  llmUnavailable = false,
   modulesUnavailable = [],
   deferred = [],
 } = {}) {
@@ -791,6 +792,7 @@ function fakeContext({
       activate(record)
     }
   }
+  if (llmUnavailable) delete ctx.llm
   state.liveNames = [...liveNames]
   return { ctx, state }
 }
@@ -1288,6 +1290,11 @@ test('a DSH release without the tools helper loses the tool, not the page', asyn
     note.surface === 'tools' && note.code === 'dsh_package_unavailable'))
   // The page's own routes do not depend on the tool helper.
   assert.ok(state.httpRoutes.some(route => route.path === '/_tmax/state'))
+  // The skill must not tell an agent to call a tool that was not registered.
+  const skill = state.skills.find(candidate => candidate.name === 'tmax')
+  assert.ok(skill, 'the skill still registers without the tool')
+  assert.match(skill.content, /otherwise start with `tmax status`/)
+  assert.doesNotMatch(skill.content, /^When the user asks .*, start with `tmax_status`\./)
 })
 
 test('a changed DSH Loader tree degrades package helpers, not activation', async () => {
@@ -1302,6 +1309,11 @@ test('a changed DSH Loader tree degrades package helpers, not activation', async
   assert.equal(compatibility.surfaces.credentials, 'unavailable')
   assert.equal(compatibility.surfaces.tools, 'unavailable')
   assert.equal(compatibility.surfaces.entryParser, 'unavailable')
+  for (const [surface, status] of Object.entries(compatibility.surfaces)) {
+    if (status !== 'unavailable') continue
+    assert.ok(compatibility.notes.some(note => note.surface === surface),
+      `an unavailable ${surface} surface carries a note`)
+  }
   assert.ok(compatibility.notes.some(note =>
     note.surface === 'loader' && note.code === 'dsh_loader_unavailable'))
   // Without DSH's entry-list parser the applied providers cannot be read, so
@@ -2026,6 +2038,29 @@ test('the live registry is read through ctx.get when no inject binds llm', () =>
   assert.deepEqual(liveProviderIds({ llm: { listProviders: () => ['c'] } }), ['c'])
   assert.deepEqual(liveProviderIds({ get() { throw new Error('service unavailable') } }), [])
   assert.deepEqual(liveProviderIds({}), [])
+})
+
+test('an unreadable live registry keeps ownership and liveness unknown', async () => {
+  const { state } = await applied({ context: { llmUnavailable: true } })
+  const body = (await getJson(state, '/_tmax/state')).body
+  assert.ok(body.routes.length > 0, 'the declared routes are still visible')
+  assert.equal(body.ownership.owner, 'unknown')
+  assert.equal(body.ownership.reason, 'live_registry_unreadable')
+  assert.equal(body.ownership.conflict, null)
+  assert.ok(body.routes.every(route => route.active === false), 'false is the conservative wire value')
+  assert.ok(body.errors.some(error =>
+    error.section === 'projection' && error.code === 'live_registry_unreadable'))
+})
+
+test('an unreadable registry with no declared routes is not a projection failure', async () => {
+  const scenario = baseScenario()
+  scenario.agentInspect.data.providers = []
+  scenario.agentInspect.data.native_projection = []
+  const { state } = await applied({ scenario, context: { llmUnavailable: true } })
+  const body = (await getJson(state, '/_tmax/state')).body
+  assert.deepEqual(body.routes, [])
+  assert.equal(body.ownership.owner, 'none')
+  assert.equal(body.errors.some(error => error.code === 'live_registry_unreadable'), false)
 })
 
 

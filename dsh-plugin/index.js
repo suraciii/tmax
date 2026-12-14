@@ -13,7 +13,7 @@ import { createHistoryService, HISTORY_READ_TIMEOUT_MS } from './host/history.js
 import { readInventory, resolveTarget } from './host/inventory.js'
 import {
   appliedProviderNames,
-  liveProviderIds,
+  liveProviderFacts,
   readProfileDocuments,
   resolveOwnership,
 } from './host/ownership.js'
@@ -402,6 +402,7 @@ export async function apply(ctx, config = {}) {
   /** The protocols the qualified DSH adapter serves. */
   const DSH_PROTOCOLS = new Set(['chat-completions', 'responses', 'messages'])
   let ownershipDecision
+  let ownershipQueue = Promise.resolve()
   let skippedBlockers = []
   let refreshing
   let lastInventory
@@ -418,7 +419,7 @@ export async function apply(ctx, config = {}) {
     ctx,
     getOwnership,
     getRouteBlockers: () => skippedBlockers,
-    getLiveNames: () => liveProviderIds(ctx),
+    getLiveFacts: () => liveProviderFacts(ctx),
     getCompatibility: () => support,
   })
 
@@ -448,18 +449,31 @@ export async function apply(ctx, config = {}) {
   /** Re-read the ownership facts without re-reading tmax. */
   async function refreshOwnershipFacts() {
     if (disposed) return ownershipDecision
-    try {
-      const { applied, parsed } = await readAppliedProviders()
-      ownershipDecision = resolveOwnership({
-        projection: lastInventory,
-        liveNames: liveProviderIds(ctx),
-        applied,
-        parsed,
-      })
-    } catch (error) {
-      log(`ownership re-evaluation failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return ownershipDecision
+    // A failed initial inventory leaves nothing to judge; keep ownership
+    // unknown instead of resolving an empty declaration set as "none".
+    if (lastInventory === undefined) return ownershipDecision
+    // Serialize rather than join an in-flight read: an action re-reads after a
+    // completed write and must start after the earlier reads, so it can never
+    // adopt a pre-write result that happened to finish last.
+    const run = ownershipQueue.then(async () => {
+      if (disposed) return ownershipDecision
+      try {
+        const { applied, parsed } = await readAppliedProviders()
+        const live = liveProviderFacts(ctx)
+        ownershipDecision = resolveOwnership({
+          projection: lastInventory,
+          liveNames: live.names,
+          liveKnown: live.known,
+          applied,
+          parsed,
+        })
+      } catch (error) {
+        log(`ownership re-evaluation failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return ownershipDecision
+    })
+    ownershipQueue = run.then(() => undefined, () => undefined)
+    return run
   }
 
   /**
@@ -618,6 +632,19 @@ export async function apply(ctx, config = {}) {
     }, 'tmax: ownership re-evaluation')
   }
 
+  // The initial read ran before the listener above existed. Re-read once now
+  // and whenever the llm service becomes available or is replaced: without the
+  // required inject there is no activation-time guarantee that it was mounted
+  // during the first read.
+  const recheckOwnership = () => {
+    if (lastInventory === undefined) return
+    refreshOwnershipFacts()
+      .then(() => snapshot.invalidate())
+      .catch(error => log(`ownership re-check failed: ${error instanceof Error ? error.message : String(error)}`))
+  }
+  ctx.inject(['llm'], recheckOwnership)
+  recheckOwnership()
+
   /**
    * Apply the target's native configuration through `tmax agent apply`. The
    * target is resolved the same way the inventory resolves it; a preview uses
@@ -733,7 +760,13 @@ export async function apply(ctx, config = {}) {
               routes: [],
               providers: { tmax: [] },
               routing: [],
-              diagnostics: { history: { state: 'unavailable', reasonCode: 'tmax_unavailable' }, lastProjectionAt: null, lastError: message, readModel: 'inventory' },
+              diagnostics: {
+                history: { state: 'unavailable', reasonCode: 'tmax_unavailable' },
+                lastProjectionAt: null,
+                lastError: message,
+                readModel: 'inventory',
+                compatibility: compatibilitySection(support),
+              },
               errors: [{ section: 'projection', code: 'tmax_unavailable', message }],
               blockers: [{ source: 'section', code: 'tmax_unavailable', message }],
             }
@@ -751,7 +784,7 @@ export async function apply(ctx, config = {}) {
       name: 'tmax',
       description: 'Use tmax-managed model access and inspect tmax status, subscriptions, quotas, aliases, and routing evidence.',
       content: [
-        'When the user asks about model access, subscriptions, quotas, accounts, aliases, routing, or tmax configuration, start with `tmax_status`.',
+        'When the user asks about model access, subscriptions, quotas, accounts, aliases, routing, or tmax configuration, start with `tmax_status` when that tool is available; otherwise start with `tmax status`, which reads the same local state through the tmax CLI.',
         'The tool reads tmax\'s local state through the host read model. It never contacts a provider, never resolves a credential, and never refreshes an observation.',
         'A quota reading is a timestamped observation. Report it with its observation time and source; when there is no reading, say unknown or not observed yet instead of zero, absent, or unlimited.',
         'Only an explicit user action may observe providers or apply a Harness. If the user asks for that, name the operation and its effect; the page offers Refresh (observe) and a per-Harness Apply (native application through `tmax agent apply TARGET`). Never claim either happened unless a result confirmed it.',

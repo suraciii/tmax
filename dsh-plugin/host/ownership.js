@@ -57,17 +57,34 @@ export function providerIds(providers) {
   return ids
 }
 
-/** Live route ids from the plugin context; absence or a throwing service is an empty registry. */
-export function liveProviderIds(ctx) {
+/**
+ * Live route facts from the plugin context.
+ *
+ * `known` is false when the registry cannot be read (the service is absent,
+ * lacks `listProviders`, or throws). Callers must keep liveness unknown in that
+ * case rather than treat it as a readable empty registry.
+ * @returns {{names: string[], known: boolean}}
+ */
+export function liveProviderFacts(ctx) {
   try {
     // `ctx.get` works without a required `inject` declaration, so the plugin
     // keeps reading the registry even when a release renames the service or
     // the plugin no longer gates activation on it.
     const llm = ctx?.get?.('llm') ?? ctx?.llm
-    return providerIds(llm?.listProviders?.())
+    if (llm === null || typeof llm !== 'object' || typeof llm.listProviders !== 'function') {
+      return { names: [], known: false }
+    }
+    const providers = llm.listProviders()
+    if (!Array.isArray(providers)) return { names: [], known: false }
+    return { names: providerIds(providers), known: true }
   } catch {
-    return []
+    return { names: [], known: false }
   }
+}
+
+/** Live route ids from the plugin context, or an empty list when unreadable. */
+export function liveProviderIds(ctx) {
+  return liveProviderFacts(ctx).names
 }
 
 /**
@@ -81,11 +98,12 @@ export function liveProviderIds(ctx) {
  * @param {object} input
  * @param {object} [input.projection] - the target inventory, when one was read
  * @param {string[]} [input.liveNames] - provider ids the registry reports
+ * @param {boolean} [input.liveKnown] - false when the registry could not be read
  * @param {Set<string>} [input.applied] - provider names the settings declare
  * @param {boolean} [input.parsed] - false when no parser was available
  * @returns {object} the ownership decision the state exposes
  */
-export function resolveOwnership({ projection, liveNames = [], applied, parsed = true } = {}) {
+export function resolveOwnership({ projection, liveNames = [], liveKnown = true, applied, parsed = true } = {}) {
   const declared = []
   for (const route of Array.isArray(projection?.routes) ? projection.routes : []) {
     // The registry names providers as the settings keys spell them, without
@@ -97,6 +115,18 @@ export function resolveOwnership({ projection, liveNames = [], applied, parsed =
   if (parsed !== true || !(applied instanceof Set)) {
     return { owner: 'unknown', scope: null, reason: 'settings_unreadable', conflict: null }
   }
+  if (projection === undefined || projection === null) {
+    // No inventory means no declared route set to judge; never call that "none".
+    return { owner: 'unknown', scope: null, reason: null, conflict: null }
+  }
+  if (declared.length === 0) {
+    return { owner: 'none', scope: null, reason: null, conflict: null }
+  }
+  if (liveKnown !== true) {
+    // The applied settings may cover every route, but without a readable
+    // registry the state cannot say who serves them or rule out a conflict.
+    return { owner: 'unknown', scope: null, reason: 'live_registry_unreadable', conflict: null }
+  }
   const live = new Set(Array.isArray(liveNames) ? liveNames : [])
   const inSettings = declared.filter(name => applied.has(name))
   const foreign = declared.filter(name => live.has(name) && !applied.has(name))
@@ -105,9 +135,7 @@ export function resolveOwnership({ projection, liveNames = [], applied, parsed =
   // own applied, belongs to that other owner outright.
   const owner = allApplied
     ? 'settings'
-    : declared.length === 0
-      ? 'none'
-      : inSettings.length === 0 && foreign.length === declared.length ? 'other' : 'unapplied'
+    : inSettings.length === 0 && foreign.length === declared.length ? 'other' : 'unapplied'
   return {
     owner,
     scope: allApplied ? 'profile_scoped' : null,

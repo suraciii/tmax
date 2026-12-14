@@ -13,7 +13,7 @@ import { readEnvelope, READ_TIMEOUT_MS } from './cli.js'
 import { compatibilitySection } from './compat.js'
 import { readHarnesses } from './harnesses.js'
 import { composeInventory, readInventoryFacts } from './inventory.js'
-import { liveProviderIds } from './ownership.js'
+import { liveProviderFacts } from './ownership.js'
 
 export const STATE_SCHEMA_VERSION = 5
 const CACHE_TTL_MS = 5_000
@@ -489,9 +489,9 @@ function composeCatalog({ providerRows, providersKnown = true, modelListRead, in
  * @param {object} input.ctx
  * @param {() => object|undefined} input.getOwnership - latest route-ownership decision
  * @param {() => object[]} [input.getRouteBlockers] - declared route-build blockers
- * @param {() => string[]} [input.getLiveNames] - live provider route ids
+ * @param {() => {names: string[], known: boolean}} [input.getLiveFacts] - live route facts
  */
-export function createSnapshotService({ config, ctx, getOwnership, getRouteBlockers, getLiveNames, getCompatibility }) {
+export function createSnapshotService({ config, ctx, getOwnership, getRouteBlockers, getLiveFacts, getCompatibility }) {
   let cache = { at: 0, value: undefined }
   let inFlight
 
@@ -641,7 +641,13 @@ export function createSnapshotService({ config, ctx, getOwnership, getRouteBlock
     const decision = getOwnership?.()
     const scope = decision?.scope ?? null
     const declaredRouteBlockers = typeof getRouteBlockers === 'function' ? list(getRouteBlockers()) : []
-    const live = new Set(typeof getLiveNames === 'function' ? list(getLiveNames()) : liveProviderIds(ctx))
+    const liveFacts = typeof getLiveFacts === 'function' ? getLiveFacts() : liveProviderFacts(ctx)
+    const liveKnown = liveFacts?.known === true
+    const live = new Set(list(liveFacts?.names))
+    // A declared route whose registry cannot be read has unknown liveness. The
+    // standard projection error is the channel that already makes the page,
+    // seats, and command render the routes as unknown instead of inactive.
+    const liveUnreadable = liveKnown === false && list(inventory.routes).length > 0
     const routes = await Promise.all(list(inventory.routes).map(async route => {
       const source = object(route)
       const credentialRef = text(source.credential_ref)
@@ -657,6 +663,9 @@ export function createSnapshotService({ config, ctx, getOwnership, getRouteBlock
         credentialConfigured: await credentialConfigured(credentialRef),
         scope,
         models: list(source.models).map(mapRouteModel),
+        // A readable registry answers yes/no. When it is unreadable, `false` is
+        // the conservative value and the projection error
+        // `live_registry_unreadable` says it is not evidence of inactivity.
         active: provider !== null && live.has(provider),
         blockers: declaredRouteBlockers
           .filter(blocker => blocker?.route === name)
@@ -690,6 +699,13 @@ export function createSnapshotService({ config, ctx, getOwnership, getRouteBlock
     else if (!facts.gateway.ok) addError('gateway', facts.gateway.code, facts.gateway.message)
     if (facts.status.envelope === undefined) addError('authority', facts.status.code, facts.status.message)
     else if (!facts.status.ok) addError('authority', facts.status.code, facts.status.message)
+    if (liveUnreadable) {
+      addError(
+        'projection',
+        'live_registry_unreadable',
+        "DSH's live route registry could not be read, so route liveness is unknown",
+      )
+    }
 
     const catalog = composeCatalog({
       providerRows,

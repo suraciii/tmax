@@ -2086,6 +2086,23 @@ test('Settings > Models availability names why tmax models are absent', async ()
   }), 'unknown')
 })
 
+test('an unreadable live registry reads as unknown, never inactive', async () => {
+  const pure = (await moduleWith(inertReact())).__pure
+  const state = {
+    ok: true,
+    target: { blockers: [] },
+    ownership: { conflict: null, reason: 'live_registry_unreadable' },
+    gateway: { configured: true, ready: true },
+    routes: [{ active: false, credentialConfigured: true, blockers: [] }],
+    providers: { tmax: [] },
+    // The host's projection error is the channel every consumer already uses
+    // for unknown route evidence.
+    errors: [{ section: 'projection', code: 'live_registry_unreadable', message: 'registry unreadable' }],
+  }
+  assert.deepEqual(pure.markerStatus(state), { tone: 'warn', key: 'markerSectionError' })
+  assert.equal(pure.modelsAvailability(state), 'unknown')
+})
+
 test('the state gate accepts only the current schemaVersion with ok true', async () => {
   const pure = (await moduleWith(inertReact())).__pure
   const good = { schemaVersion: 5, ok: true, routes: [] }
