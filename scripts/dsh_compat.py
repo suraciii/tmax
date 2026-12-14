@@ -28,7 +28,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -53,12 +52,6 @@ PATCH = """\
 
 class CheckError(RuntimeError):
     """One DSH surface did not answer as the plugin expects."""
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def run(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
@@ -108,7 +101,7 @@ class Server:
         return f"{parsed.scheme}://{parsed.netloc}/"
 
 
-def boot(dsh: str, home: Path, port: int, env: dict[str, str], timeout: float) -> Server:
+def boot(dsh: str, env: dict[str, str], timeout: float) -> Server:
     command = [
         dsh,
         "--profile",
@@ -116,7 +109,9 @@ def boot(dsh: str, home: Path, port: int, env: dict[str, str], timeout: float) -
         "--host",
         "127.0.0.1",
         "--port",
-        str(port),
+        # Let DSH bind an ephemeral port and report it in the token URL; this
+        # avoids a free-port probe racing another process to the same port.
+        "0",
         "--no-open",
         "--trusted-host",
         "127.0.0.1",
@@ -185,7 +180,7 @@ def check_state(client: Client, server: Server) -> dict:
         state = json.loads(body)
     except json.JSONDecodeError as error:
         raise CheckError(f"GET /_tmax/state was not JSON: {body[:300]}") from error
-    if not isinstance(state.get("schemaVersion"), int):
+    if type(state.get("schemaVersion")) is not int:
         raise CheckError("the state has no integer schemaVersion")
     if state.get("ok") is not False:
         raise CheckError(
@@ -257,7 +252,7 @@ def check_one(dsh: str, plugin: Path, timeout: float, keep: bool) -> str:
     server: Server | None = None
     try:
         install(plugin, dsh, home, env, timeout)
-        server = boot(dsh, home, free_port(), env, timeout)
+        server = boot(dsh, env, timeout)
         client = Client()
         # The token URL sets the browser-session Cookie; `/` then serves the app.
         status, _ = client.get(server.token_url)
