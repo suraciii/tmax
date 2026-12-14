@@ -60,7 +60,11 @@ export function providerIds(providers) {
 /** Live route ids from the plugin context; absence or a throwing service is an empty registry. */
 export function liveProviderIds(ctx) {
   try {
-    return providerIds(ctx?.llm?.listProviders?.())
+    // `ctx.get` works without a required `inject` declaration, so the plugin
+    // keeps reading the registry even when a release renames the service or
+    // the plugin no longer gates activation on it.
+    const llm = ctx?.get?.('llm') ?? ctx?.llm
+    return providerIds(llm?.listProviders?.())
   } catch {
     return []
   }

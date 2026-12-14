@@ -8,7 +8,7 @@ import test from 'node:test'
 import { apply } from '../index.js'
 import { CONNECT_TIMEOUT_MS, INVENTORY_TIMEOUT_MS, REFRESH_TIMEOUT_MS, resolveHome } from '../host/cli.js'
 import { composeInventory, readInventory } from '../host/inventory.js'
-import { providerIds } from '../host/ownership.js'
+import { liveProviderIds, providerIds } from '../host/ownership.js'
 import { normalizeDaemonDiscovery, normalizeSharedKeyState } from '../host/snapshot.js'
 
 // ---------------------------------------------------------------------------
@@ -2017,6 +2017,15 @@ test('live provider records are reduced to ids for ownership and liveness', asyn
   assert.equal(body.ownership.owner, 'other')
   assert.equal(body.ownership.conflict.code, 'route_owner_conflict')
   assert.equal(body.routes[0].active, true, 'the projected route is live under another owner')
+})
+
+test('the live registry is read through ctx.get when no inject binds llm', () => {
+  assert.deepEqual(liveProviderIds({
+    get: name => name === 'llm' ? { listProviders: () => [{ id: 'a' }, 'b'] } : undefined,
+  }), ['a', 'b'])
+  assert.deepEqual(liveProviderIds({ llm: { listProviders: () => ['c'] } }), ['c'])
+  assert.deepEqual(liveProviderIds({ get() { throw new Error('service unavailable') } }), [])
+  assert.deepEqual(liveProviderIds({}), [])
 })
 
 
