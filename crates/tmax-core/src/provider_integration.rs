@@ -2344,6 +2344,16 @@ mod tests {
                         && operation["streaming"] == "sse"
                 })
         );
+        assert!(
+            declaration["restrictions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|restriction| restriction
+                    .as_str()
+                    .unwrap()
+                    .contains("deepseek-v4.1-flash"))
+        );
         assert_eq!(
             integration_id(&Provider {
                 metadata: Some("stepfun-step-plan".into()),
