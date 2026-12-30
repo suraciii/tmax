@@ -343,7 +343,7 @@ be [eligible](../integrations/spec.md#protocol-conversion-eligibility). Chains,
 self-conversions, and duplicate declarations are invalid.
 
 ```toml
-[providers.stepfun.conversions]
+[providers.example.conversions]
 responses = "messages"
 ```
 

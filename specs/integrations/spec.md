@@ -301,7 +301,7 @@ instance; two local instances of the same product use the same contract.
 | Kimi Coding Plan | [Kimi Coding Plan](kimi-coding-plan/spec.md) | Membership versus platform access, regional endpoints, native login, usage restrictions, and shared allowance |
 | Official DeepSeek API | [DeepSeek API](deepseek/spec.md) | Stateless Responses, balance and account-limit semantics, and pricing-calendar evidence |
 | Domestic GLM Coding Plan | [GLM Coding Plan](glm-coding-plan/spec.md) | Domestic plan keys, approved tools, protocol-specific authorization, and unqualified monitor-field semantics |
-| StepFun Step Plan Token Plan | [StepFun Token Plan](stepfun-token-plan/spec.md) | Dedicated plan paths, `step-5-preview` scope, monthly Credit, and undocumented plan usage read |
+| StepFun Step Plan Token Plan | [StepFun Token Plan](stepfun-token-plan/spec.md) | Dedicated plan paths, qualified Step/DeepSeek model scope, monthly Credit, and undocumented plan usage read |
 | MiniMax M Plan | [MiniMax M Plan](minimax-m-plan/spec.md) | Regional plan hosts, shared `general` allowance pool, percent-only quota display, and unpublished counter semantics |
 
 Each provider contract must define:
@@ -449,7 +449,7 @@ the configuration rejects a pair the selected integration does not declare.
 | Integration | Eligible pairs | Boundary |
 | --- | --- | --- |
 | `custom` | Each supported pair, targeting a declared native base | The explicit base and its ordinary operation remain authoritative; no new operation, query, or path is added. |
-| `stepfun-token-plan` | `responses → messages` | Uses only the qualified Messages creation operation, plan path, key, and client boundaries. |
+| `stepfun-token-plan` | None | Serves native Chat Completions, Responses, and Messages operations under the plan path, key, and client boundaries; no converted traffic. |
 | `tmax-gateway` | None | It serves its own protocols natively; converting at the derived gateway would be a second conversion boundary. |
 | Every other registered integration | None | A conversion declaration is rejected until that contract declares eligibility. |
 

@@ -3,8 +3,9 @@
 ## Authority and scope
 
 This contract owns domestic StepFun **Step Plan Token Plan** access from
-`platform.stepfun.com`, limited to the explicit model **`step-5-preview`**.
-Other Step models, routers, audio products, international access, the historical
+`platform.stepfun.com`, limited to the explicit models **`step-5`**,
+**`deepseek-v4.1-flash`**, and **`step-5-preview`**.
+Other models, routers, audio products, international access, the historical
 request-count Coding Plan, and standard pay-as-you-go API billing are outside
 this contract. Public model availability does not add configured candidates.
 
@@ -14,8 +15,8 @@ operations, and [client identity](../spec.md#client-and-conversation-identity).
 [endpoint resolution](../spec.md#endpoint-resolution), and
 [selection and continuity](../../model-routing/spec.md#selection-and-continuity)
 remain authoritative. The known integration `stepfun-token-plan` is
-registered. It declares one fixed domestic map with the two protocol bases below
-and authentication method `api-key`. The models.dev
+registered. It declares one fixed domestic map with the three protocol mappings
+below and authentication method `api-key`. The models.dev
 metadata id `stepfun-step-plan` resolves to this integration. Registration
 adds no account, subscription, quota, or rule-input acquisition beyond the
 qualified read below.
@@ -46,26 +47,21 @@ map. Direct and gateway routes must use the same product/protocol destination.
 | Protocol | Exact base | Operation beneath base | Authentication and transport |
 | --- | --- | --- | --- |
 | `chat-completions` | `https://api.stepfun.com/step_plan/v1` | `POST /chat/completions` | Selected API key in `Authorization: Bearer`; HTTP with SSE for streaming. |
+| `responses` | `https://api.stepfun.com/step_plan/v1` | `POST /responses` | Selected API key in `Authorization: Bearer`; HTTP with SSE for streaming. |
 | `messages` | `https://api.stepfun.com/step_plan` | `POST /v1/messages` | Official Anthropic SDK `api_key` setup uses native key authentication; the [Messages reference](https://platform.stepfun.com/docs/zh/api-reference/chat/messages-create.md) also shows Bearer examples. Qualify the actual native convention; HTTP with SSE for streaming. |
 
 Messages must use the base without an extra `/v1`; the native SDK appends
-`/v1/messages`. Chat Completions must retain its `/step_plan/v1` base. The
+`/v1/messages`. Chat Completions and Responses must retain the `/step_plan/v1`
+base; the native operations append `/chat/completions` and `/responses`
+respectively. The
 [OpenCode guide](https://platform.stepfun.com/docs/zh/guides/developer/integrations/open-code.md)
 warns that its built-in default `/v1` route is PAYG and needs a plan-specific
 override. A provider name must not hide that destination difference.
 
-### Gateway Responses conversion
-
-Under the shared [conversion eligibility](../spec.md#protocol-conversion-eligibility),
-the qualified Messages operation may receive `responses → messages` converted
-traffic. That local conversion remains in the Gateway: it does not declare a
-StepFun Responses operation, endpoint, model permission, or plan entitlement. A
-converted request uses the qualified Messages creation operation, plan base, API
-key, and client boundaries above; it must not select the PAYG base, another
-model, or another product.
-
-The [Responses to Messages contract](../../protocol-conversion/responses-messages/spec.md)
-owns request, response, stream, and loss semantics. StepFun's documented
+Responses uses the qualified `/step_plan/v1/responses` operation on the same
+Step Plan product and API-key authorization. It is a native upstream operation,
+not a local conversion. The [Responses to Messages contract](../../protocol-conversion/responses-messages/spec.md)
+does not apply to StepFun's native Responses path. StepFun's documented
 `output_config.effort` names do not establish thinking, summary, encrypted
 reasoning, or tool-replay behavior. Those remain native-control and runtime
 qualification questions.
@@ -79,7 +75,8 @@ uses `POST /v1/messages?beta=true`. That selector does not qualify every upstrea
 beta feature. The actual Step route and native beta headers/features require
 separate provider runtime qualification.
 
-Each request must select `step-5-preview`. No Responses, model-discovery,
+Each request must select one of the qualified models `step-5`,
+`deepseek-v4.1-flash`, or `step-5-preview`. No model-discovery,
 identity, balance, history, ID-only resource, file, batch, background,
 WebSocket, or audio operation is declared by this contract. A public API path,
 response ID, or permission for one operation must not widen this set. The
@@ -151,7 +148,7 @@ No provider-source quota rule input is qualified under
 | --- | --- |
 | Missing, revoked, or incorrectly selected key | Identify the effective key source/native scope. Require explicit same-product correction or replacement; no login-token import or ambient credential fallback. |
 | Incorrect plan path, duplicate `/v1`, or undeclared method/query | Reject before dispatch where locally detectable. Show the exact selected protocol/base and allowed operation. Unknown, duplicate, or conflicting query selectors remain rejected. |
-| Missing subscription, denied `step-5-preview`, unsupported client/feature, or provider restriction | Preserve the actual upstream distinction when available. Require plan/model permission or a supported client/configuration; do not infer a revoked key, substitute a model, or impersonate another client. |
+| Missing subscription, denied qualified model, unsupported client/feature, or provider restriction | Preserve the actual upstream distinction when available. Require plan/model permission or a supported client/configuration; do not infer a revoked key, substitute a model, or impersonate another client. |
 | Provider-reported plan denial (`allowed=false`) | Publish the observed counters and keep the raw `allowed`/`reason` in the retained observation; the refresh completes and the quota card shows those counters unchanged, with no separate caption repeating the denial. Do not infer a reset, a revoked subscription, or a routing veto; recovery remains user-controlled in the platform. |
 | Provider-reported exhaustion, concurrency limit, or transient capacity/network failure | Report the actual scope and available evidence. Do not invent a reset, try another key, replay silently, or change to PAYG. User-controlled recovery remains in the platform. |
 | Quota acquisition unavailable or failed | Keep quota unknown or dated under its qualified source. Keep otherwise qualified inference independent from that information gap. |
@@ -160,15 +157,16 @@ No provider-source quota rule input is qualified under
 ## Observable acceptance
 
 - Setup exposes the Token Plan product, exact domestic plan destination,
-  `step-5-preview`, key source, and separate entitlement/identity unknowns.
+  the qualified model scope (`step-5`, `deepseek-v4.1-flash`, `step-5-preview`),
+  key source, and separate entitlement/identity unknowns.
 - Direct and gateway paths report their actual native version, protocol, scope,
   authorization ownership, and independent qualification status.
 - Messages creation retains the sole qualified selector when present and rejects
   undeclared selectors without dispatch. The accepted selector grants no new
   operation or beta-feature entitlement.
-- A declared Responses conversion reaches only the qualified Messages operation;
-  it adds no Responses operation, model permission, plan entitlement, or
-  reasoning-content guarantee.
+- Native Responses requests use only the qualified `/step_plan/v1/responses`
+  operation and do not claim a local conversion, model permission, plan
+  entitlement, or reasoning-content guarantee.
 - Qualified streaming, tool-result, continuation, and auxiliary paths preserve
   selected plan access and truthful native identity without model/PAYG fallback.
 - Inference usage cannot masquerade as remaining Credit or enable an
@@ -205,6 +203,22 @@ Native `thinking.type=disabled` was forwarded unchanged and accepted, but this
 does not prove that upstream reasoning was disabled or that other effort
 controls work. No other model/protocol, full capability suite, or account-wide
 billing fact is qualified by that result.
+
+On 2026-12-30, bounded direct upstream probes with the existing plan API keys
+used the plan `GET /step_plan/v1/models` discovery route and native
+`POST /step_plan/v1/responses` for `deepseek-v4.1-flash` and `step-5`.
+Non-streaming requests with `max_output_tokens: 128` returned HTTP 200 and
+`completed`; for `deepseek-v4.1-flash`, streaming Responses SSE and the `none`,
+`low`, `high`, `max`, and `xhigh` reasoning effort values also returned HTTP 200
+and `completed`. The plan models response advertised `responses` among the
+supported protocols for both models. These direct probes establish upstream
+availability only; they do not qualify a tmax Agent, tool-call, continuation,
+streaming gateway path, or multi-account behavior. A subsequent bounded gateway
+`POST /v1/responses` request through the `deepseek-v4.1-flash` alias returned
+HTTP 200, `completed`, and selected `stepfun/deepseek-v4.1-flash`; it qualifies
+only that stateless gateway request. The plan models route and Responses
+operation are not documented as qualified SDK/client surfaces by that result;
+actual model permission and account ownership remain separate.
 
 One bounded read-only plan usage GET was performed on 2026-10-27 with the
 existing plan API key. It returned HTTP 200 and the shape recorded above. This

@@ -135,6 +135,7 @@ pub fn fixed_endpoints(id: &str) -> Result<BTreeMap<String, String>> {
         ]),
         "stepfun-token-plan" => map(&[
             ("chat-completions", "https://api.stepfun.com/step_plan/v1"),
+            ("responses", "https://api.stepfun.com/step_plan/v1"),
             ("messages", "https://api.stepfun.com/step_plan"),
         ]),
         "minimax-cn-coding-plan" => map(&[("messages", "https://api.minimaxi.com/anthropic")]),
@@ -365,7 +366,7 @@ pub fn inspect(id: &str) -> Result<Value> {
         vec!["api-key"]
     };
     Ok(
-        json!({"id":id,"integration":id,"protocols":protocols,"endpoint_setup":setup,"authentication_methods":auth,"endpoint_support":{"kind":if id=="custom"{"custom"}else{"known"},"setup":setup,"endpoints":endpoints,"operations":operations},"login_sources":crate::agent_integration::login_source_agents(id),"provider_input_capabilities":[],"public_reset_input":if id=="codex-subscription"{json!({"source":"codex-resets","kind":"reset","scope":"codex","endpoint":"https://codex-resets.com/index.md"})}else{Value::Null},"support":{"documentation":"documented","runtime_verification":"unknown","version_range":null},"restrictions":match id{"codex-subscription"=>json!(["Native owner retains tokens and refresh","Gateway requires authorized managed policy and established native identity"]),"opencode-go"=>json!(["Truthful coding-client and stable native conversation identity on every inference request","Quota GET provides consumed-only percentages and reset announcements, with unqualified freshness and no priority-rule inputs; renewal remains unknown (Console or explicit manual information)"]),"kimi-code-plan-cn" | "kimi-code-plan-global"=>json!(["Personal interactive coding only; no identity spoofing","Regional alternatives require explicit selection","Native omp OAuth cannot be copied to other consumers"]),"glm-coding-plan"=>json!(["Domestic plan scope only; international z.ai bases are not interchangeable","Monitor quota rows keep raw labels with unqualified unit and reset encodings","No monitor field becomes a rule input, renewal fact, or per-model allowance copy"]),"stepfun-token-plan"=>json!(["Plan-route billing only; standard /v1 API fallback is prohibited","Usage read is runtime-qualified and undocumented; parsing fails closed on schema drift","step-5-preview is the only qualified model scope"]),"minimax-cn-coding-plan" | "minimax-coding-plan"=>json!(["Quota display is percent-only; counter units are unpublished","Status enums and zero totals never mean unlimited or no active plan","Regional hosts require explicit selection and are not interchangeable"]),_=>json!([])}}),
+        json!({"id":id,"integration":id,"protocols":protocols,"endpoint_setup":setup,"authentication_methods":auth,"endpoint_support":{"kind":if id=="custom"{"custom"}else{"known"},"setup":setup,"endpoints":endpoints,"operations":operations},"login_sources":crate::agent_integration::login_source_agents(id),"provider_input_capabilities":[],"public_reset_input":if id=="codex-subscription"{json!({"source":"codex-resets","kind":"reset","scope":"codex","endpoint":"https://codex-resets.com/index.md"})}else{Value::Null},"support":{"documentation":"documented","runtime_verification":"unknown","version_range":null},"restrictions":match id{"codex-subscription"=>json!(["Native owner retains tokens and refresh","Gateway requires authorized managed policy and established native identity"]),"opencode-go"=>json!(["Truthful coding-client and stable native conversation identity on every inference request","Quota GET provides consumed-only percentages and reset announcements, with unqualified freshness and no priority-rule inputs; renewal remains unknown (Console or explicit manual information)"]),"kimi-code-plan-cn" | "kimi-code-plan-global"=>json!(["Personal interactive coding only; no identity spoofing","Regional alternatives require explicit selection","Native omp OAuth cannot be copied to other consumers"]),"glm-coding-plan"=>json!(["Domestic plan scope only; international z.ai bases are not interchangeable","Monitor quota rows keep raw labels with unqualified unit and reset encodings","No monitor field becomes a rule input, renewal fact, or per-model allowance copy"]),"stepfun-token-plan"=>json!(["Plan-route billing only; standard /v1 API fallback is prohibited","Usage read is runtime-qualified and undocumented; parsing fails closed on schema drift","Qualified model scope: step-5, step-5-preview, deepseek-v4.1-flash"]),"minimax-cn-coding-plan" | "minimax-coding-plan"=>json!(["Quota display is percent-only; counter units are unpublished","Status enums and zero totals never mean unlimited or no active plan","Regional hosts require explicit selection and are not interchangeable"]),_=>json!([])}}),
     )
 }
 pub async fn refresh(
@@ -2325,7 +2326,24 @@ mod tests {
             "https://api.stepfun.com/step_plan/v1"
         );
         assert_eq!(bases["messages"], "https://api.stepfun.com/step_plan");
-        assert!(!bases.contains_key("responses"));
+        assert_eq!(bases["responses"], "https://api.stepfun.com/step_plan/v1");
+        assert_eq!(bases.len(), 3);
+        let declaration = inspect("stepfun-token-plan").unwrap();
+        assert_eq!(
+            declaration["protocols"],
+            json!(["chat-completions", "messages", "responses"])
+        );
+        assert!(
+            declaration["endpoint_support"]["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|operation| {
+                    operation["protocol"] == "responses"
+                        && operation["path_template"] == "/responses"
+                        && operation["streaming"] == "sse"
+                })
+        );
         assert_eq!(
             integration_id(&Provider {
                 metadata: Some("stepfun-step-plan".into()),
