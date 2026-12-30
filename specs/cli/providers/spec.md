@@ -224,10 +224,10 @@ Authentication uses dedicated commands, not scalar auth edits.
 tmax provider update opencode-go --set subscription.charge.amount 20.00 --set subscription.charge.currency USD
 tmax provider update opencode-go --clear subscription.charge
 tmax provider update opencode-go --set quota_guard.max_observation_age_seconds 3600
-tmax provider update stepfun --conversion responses=messages
-tmax provider update stepfun --clear-conversion responses
 tmax provider update opencode-go --clear quota_guard
 tmax provider add custom-gateway --set integration custom --endpoint chat-completions https://gateway.example/openai/v1 --endpoint messages https://gateway.example/anthropic
+tmax provider update custom-gateway --conversion responses=messages
+tmax provider update custom-gateway --clear-conversion responses
 tmax provider update custom-gateway --endpoint responses https://gateway.example/responses/v1
 tmax provider update custom-gateway --clear-endpoint responses
 tmax provider update openkodo --set usage_source.plugin openkodo-credits --set usage_source.version 1.0.0

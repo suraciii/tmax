@@ -48,7 +48,7 @@ A Provider declares one directed mapping per request protocol under `conversions
 ([schema](../configuration/spec.md#provider-protocol-conversions)):
 
 ```toml
-[providers.stepfun.conversions]
+[providers.example.conversions]
 responses = "messages"
 ```
 

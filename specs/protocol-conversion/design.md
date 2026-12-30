@@ -26,31 +26,35 @@ gateway ownership remains with the [product contract](../product/spec.md#model-g
 ## Target scenario
 
 The motivating chain is one client protocol through the gateway to a provider
-that serves a different native protocol:
+that serves a different native protocol. A custom Messages-only provider is one
+such case:
 
 ```text
-DSH (openai-responses) → tmax gateway → StepFun Messages operation → step-5-preview
+DSH (openai-responses) → tmax gateway → Messages operation → example-model
 ```
 
 The Provider declares the conversion; the route declares the request protocol;
 the Agent entry selects the route:
 
 ```toml
-[providers.stepfun]
-integration = "stepfun-token-plan"
+[providers.example]
+integration = "custom"
 
-[providers.stepfun.conversions]
+[providers.example.endpoints]
+messages = "https://example.com/anthropic"
+
+[providers.example.conversions]
 responses = "messages"
 
 [[model_aliases]]
-id = "step-5-preview"
-protocols = ["chat-completions", "messages", "responses"]
-candidates = ["stepfun/step-5-preview"]
+id = "example-chat"
+protocols = ["messages", "responses"]
+candidates = ["example/example-model"]
 ```
 
-A relayed DSH entry then selects `step-5-preview` with protocol `responses` and the
+A relayed DSH entry then selects `example-chat` with protocol `responses` and the
 `openai-responses` native API. The same alias can keep its native protocols for
-other clients. A direct entry to `stepfun` cannot select `responses`, because
+other clients. A direct entry to `example` cannot select `responses`, because
 only the gateway has the conversion.
 
 When reasoning is enabled, DSH requests `reasoning.encrypted_content` and replays
@@ -58,9 +62,8 @@ the returned reasoning item. The pair seals the upstream's exact thinking blocks
 into that field, scoped to the destination, so a reasoning-enabled tool loop does
 not depend on a local reasoning store.
 
-The StepFun contract currently qualifies `step-5-preview`. Using another Step
-model in this scenario requires its own provider-scope and model-authorization
-change; conversion eligibility does not widen that scope.
+The selected integration's own model and product scope remains authoritative;
+conversion eligibility does not widen that model scope.
 
 The DSH Responses path omits `max_output_tokens` when the session has no
 per-request cap. Messages requires `max_tokens`, so rejection would make the
